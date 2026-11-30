@@ -557,6 +557,18 @@ def strong_form_equations(doc: Dict[str, Any]) -> Tuple[Space, List[sympy.Expr]]
     return space, residuals
 
 
+def _weak_kind(bc: Dict[str, Any]) -> Dict[str, Any]:
+    """What a weakly imposed Dirichlet condition adds to its entry: ``imposed: weak``, and the ``penalty`` (the
+    constant in ``penalty / h``) and the ``form`` (``symmetric``, ``nonsymmetric`` or ``incomplete``) when the spec
+    states them. Nothing is defaulted: a solver that is not told uses the penalty and the form of its own flux."""
+    out: Dict[str, Any] = {"imposed": "weak"}
+    if bc.get("penalty") is not None:
+        out["penalty"] = float(bc["penalty"])
+    if bc.get("form") is not None:
+        out["form"] = str(bc["form"])
+    return out
+
+
 def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]:
     """Build the plain-data ADR problem for a validated (composed) spec.
 
@@ -606,12 +618,17 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
                                 "conditions are for a split discretization's solver)"
                                 % (bc["region"], bc["type"], bc["type"]))
         restricted = [k for k in ("component", "only", "part", "trace") if bc.get(k) is not None]
-        if restricted or bc.get("imposed") == "weak":
+        weak = bc.get("imposed") == "weak"
+        if weak and bc["type"] != "dirichlet":
+            raise SymbolicError(
+                "boundary condition on %s: a %s condition cannot be imposed weakly; only a "
+                "dirichlet condition is (the boundary integral carries the others)"
+                % (bc["region"], bc["type"]))
+        if restricted:
             what = ("on the %s component" % bc["component"] if bc.get("component") else
                     "only on %s" % bc["only"].replace("_", " ") if bc.get("only") else
                     "on the part %s" % bc["part"] if bc.get("part") is not None else
-                    "with another sub-problem's trace as its value" if bc.get("trace") is not None else
-                    "imposed weakly")
+                    "with another sub-problem's trace as its value")
             raise SymbolicError(
                 "boundary condition on %s: a %s condition %s%s runs in a split "
                 "discretization's solver, not in one ADR system"
@@ -658,13 +675,14 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
                           "g": _robin_rhs(bc, space)})
             continue
         entries = dirichlet if bc["type"] == "dirichlet" else neumann
+        kind = _weak_kind(bc) if weak else {}
         if bc.get("series") is not None:
             # Tabulated rather than written: a discharge hydrograph under
             # neumann, a stage hydrograph or a measured inlet value under
             # dirichlet. One number per time, so a vector wants one
             # condition per component.
             entries.append({"component": name, "region": bc["region"], **selector,
-                            "series": _series(bc, name, ranks[name])})
+                            "series": _series(bc, name, ranks[name]), **kind})
             continue
         if bc.get("formula") is not None:
             value = parse_expression(bc["formula"], space)
@@ -677,7 +695,7 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
         for component, code in _components(value, name, ranks[name], space,
                                            "boundary condition on %s" % bc["region"]).items():
             entries.append({"component": component, "region": bc["region"], **selector,
-                            "value": code})
+                            "value": code, **kind})
 
     initial = {}
     for ic in strong.get("initial_conditions") or []:

@@ -171,9 +171,11 @@ only it. Otherwise two solvers could close the same spec differently and
 the archive could not show which. An expanded condition may say how it is
 `imposed`, `strong` or `weak`: C12 makes that a property of each
 condition. One ADR system (`adr_problem`) runs Dirichlet, Neumann and
-Robin on whole variables; a condition on a component, restricted with
-`only`, or imposed weakly is for a split discretization's solver, and
-`adr_problem` says so.
+Robin on whole variables; a condition on a component or restricted with
+`only` is for a split discretization's solver, and `adr_problem` says so.
+A Dirichlet condition imposed weakly is carried: its entry gains
+`imposed: weak` and, when the spec states them, `penalty` and `form`
+(nothing is defaulted; a solver that is not told uses its own flux's).
 
 A condition may also name a coefficient of the state rather than an
 unknown: `{variable: χ, type: inflow, value: 1.0}` says the fluid entering
@@ -1081,6 +1083,11 @@ dispersion:
     - {name: hw, role: relaxed_divergence, units: m2/s}   # initial 0, boundary data of h (`initial:` to state another)
     - {name: hβ, role: relaxed_bed_flux, units: m2/s}     # initial 0, boundary data of q
 ```
+
+**Quadrature** (`quadrature: {degree: 3}` on a discretization of the mesh method): the degree the element and facet
+quadrature integrates exactly. Stated, it is part of the input (another degree is another output, keyed apart) and
+`ymf.discretizations.quadrature_degree` reads it; absent, the solver chooses its own and records it. A solver whose
+rule is not of that kind says so rather than approximating.
 
 **Cells per axis**: `mesh: {cells: {x: 80, y: 40}}`. One count (`cells: 80`) is every axis, a list is a study
 (`cells: [80, 160]`), a list of maps a study of such meshes. `ymf.discretizations.cells_per_axis(cells, dim)` gives the
