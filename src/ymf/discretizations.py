@@ -209,6 +209,32 @@ def check_cells(entry: Dict[str, Any], domain: Any = None) -> None:
         cells_per_axis(value, dim, where)
 
 
+class QuadratureError(ValueError):
+    """A quadrature degree a spec states that does not make sense."""
+
+
+def quadrature_degree(entry: Dict[str, Any]) -> Optional[int]:
+    """The quadrature degree an entry states (``quadrature: {degree: 3}``), or None: the solver's own choice."""
+    block = entry.get("quadrature")
+    if not isinstance(block, dict) or block.get("degree") is None:
+        return None
+    return int(block["degree"])
+
+
+def check_quadrature(entry: Dict[str, Any]) -> None:
+    """A stated quadrature degree is a positive integer, and belongs to a method that integrates on a mesh."""
+    block = entry.get("quadrature")
+    if block is None:
+        return
+    where = "discretization %s quadrature" % (entry.get("name", "?"),)
+    degree = block.get("degree") if isinstance(block, dict) else None
+    if isinstance(degree, bool) or not isinstance(degree, int) or degree < 1:
+        raise QuadratureError("%s: give degree: a positive integer (the degree the rule integrates exactly)" % (where,))
+    if (entry.get("method") or "mesh") != "mesh":
+        raise QuadratureError("%s: only the mesh method integrates by quadrature; this one is %s"
+                         % (where, entry.get("method")))
+
+
 def _mesh_lacks(entry: Dict[str, Any], domain: Any = None) -> List[Missing]:
     mesh = entry.get("mesh")
     if mesh_from_domain(domain):

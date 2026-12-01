@@ -7,6 +7,18 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-11
 
+- **2026-11-30: a weakly imposed Dirichlet condition and a stated quadrature degree.** `adr_problem` refused any
+  condition with `imposed: weak` ("runs in a split discretization's solver"), so the 1.x Introduction notebook's
+  `Diffusion_SIPG_exterior` Poisson problem could not be a spec. A weak Dirichlet condition on a whole variable now
+  reaches the plain data: its `dirichlet` entry gains `imposed: weak` and, only when the spec states them, `penalty` (the
+  constant in `penalty / h`) and `form` (`symmetric`, `nonsymmetric`, `incomplete`); a strong condition's entry has no
+  new key, so every existing spec gives the same plain data. A weak condition that is not Dirichlet is refused by name;
+  restricted conditions (`component`, `only`, `part`, `trace`) still belong to a split discretization. The quadrature
+  was not in the spec (a solver picked degree 2k + 2, the 1.x cells use 3, and the two solves differ by about 3% in L2
+  error): a discretization of the mesh method may now say `quadrature: {degree: 3}`. It is validated (a positive
+  integer; only the mesh method has one), read by `ymf.discretizations.quadrature_degree`, and part of the input, so a
+  different degree is a different output. Found writing the notebook's linear Poisson example as a spec.
+
 - **2026-11-28: a nonlinear potential, `∇·(−a∇φ(u))`.** The Kirchhoff form of a nonlinear diffusion equation (`φ: u² +
   10u`, a coefficient that names the unknown, or the same written under the gradient) was refused: "the potential u**2
   is not an unknown". `classify` now gathers the terms of one unknown's gradients (`Space.d` splits `∇(u² + 10u)` into

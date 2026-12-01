@@ -308,6 +308,11 @@ DiscretizationEntry = Map(
             Optional("h"): Float() | Seq(Float()),
             Optional("levels"): Int() | Seq(Int()),
         }),
+        # The degree the element and facet quadrature integrates exactly
+        # (a simplex Gauss rule of that degree), for the mesh method. Stated,
+        # it is part of the input: a solve with another degree is another
+        # output. Absent, the solver picks its own, and the record says which.
+        Optional("quadrature"): Map({"degree": Int()}),
         # method: neural -- a network trained on the equations (PINN, weak
         # adversarial network). A schema so far: no outputs are planned.
         Optional("neural"): Map({
