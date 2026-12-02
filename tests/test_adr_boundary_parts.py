@@ -134,13 +134,28 @@ def test_a_part_that_does_not_parse_says_which_condition():
         adr_problem(_poisson(_bc(part="x == 0", value=0.0)))
 
 
-@pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.ymf")) + sorted((EXAMPLES / "navier_stokes").glob("*.ymf")))
-def test_a_spec_without_parts_or_axes_reads_as_before(path):
+def _one_adr_system_examples():
+    """The examples that are one ADR system, found at collection: the others are split discretizations, abstract
+    models, or extend an archive that is not in the tree, and are no case of this test (so none is skipped)."""
+    found = []
+    for path in sorted(EXAMPLES.glob("*.ymf")) + sorted((EXAMPLES / "navier_stokes").glob("*.ymf")):
+        try:
+            found.append((path, adr_problem(load_ymf(path))))
+        except (SymbolicError, YmfCompositionError, KeyError):
+            pass
+    return found
+
+
+ONE_SYSTEM = _one_adr_system_examples()
+
+
+def test_enough_examples_are_one_adr_system_to_make_the_next_test_mean_something():
+    assert len(ONE_SYSTEM) >= 5, [p.name for p, _ in ONE_SYSTEM]
+
+
+@pytest.mark.parametrize("path, problem", ONE_SYSTEM, ids=[p.name for p, _ in ONE_SYSTEM])
+def test_a_spec_without_parts_or_axes_reads_as_before(path, problem):
     """No entry gains a key: the additive guarantee over every example that is one ADR system."""
-    try:
-        problem = adr_problem(load_ymf(path))
-    except (SymbolicError, YmfCompositionError, KeyError):
-        pytest.skip("not one ADR system, or extends an archive that is not in the tree")
     for kind in ("dirichlet", "neumann", "robin"):
         for entry in problem[kind]:
             assert "part" not in entry and "excluding" not in entry
