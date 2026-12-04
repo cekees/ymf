@@ -611,13 +611,19 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
         conditions = boundary_conditions(strong)
     except ValueError as exc:
         raise SymbolicError(str(exc)) from exc
+    from ymf.conditions import AXES, parts as claimed_parts
+    from ymf.symbolic.split import _restrict
+    claimed = claimed_parts(conditions)
     for bc in conditions:
         if bc["type"] not in ("dirichlet", "neumann", "periodic", "robin"):
             raise SymbolicError("boundary condition on %s: %s is not a kind of "
                                 "boundary condition that runs in one ADR system (%s "
                                 "conditions are for a split discretization's solver)"
                                 % (bc["region"], bc["type"], bc["type"]))
-        restricted = [k for k in ("component", "only", "part", "trace") if bc.get(k) is not None]
+        # a part of a boundary and a Cartesian component are carried (C42 round 9); the normal and tangential
+        # parts of a vector, a restriction to inflow or outflow, and another sub-problem's trace are not
+        restricted = [k for k in ("component", "only", "trace")
+                      if bc.get(k) is not None and not (k == "component" and bc[k] in AXES)]
         weak = bc.get("imposed") == "weak"
         if weak and bc["type"] != "dirichlet":
             raise SymbolicError(
@@ -627,7 +633,6 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
         if restricted:
             what = ("on the %s component" % bc["component"] if bc.get("component") else
                     "only on %s" % bc["only"].replace("_", " ") if bc.get("only") else
-                    "on the part %s" % bc["part"] if bc.get("part") is not None else
                     "with another sub-problem's trace as its value")
             raise SymbolicError(
                 "boundary condition on %s: a %s condition %s%s runs in a split "
@@ -669,33 +674,54 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
                     "robin condition on %s: %s is a vector. alpha u + beta q.n = g "
                     "is one relation, so give one per component."
                     % (bc["region"], name))
-            robin.append({"component": name, "region": bc["region"], **selector,
-                          "alpha": _robin_part(bc, "alpha", space),
-                          "beta": _robin_part(bc, "beta", space),
-                          "g": _robin_rhs(bc, space)})
+            entry = {"component": name, "region": bc["region"], **selector}
+            _restrict(entry, bc, claimed, space, "adr_problem")
+            entry.update(alpha=_robin_part(bc, "alpha", space), beta=_robin_part(bc, "beta", space),
+                         g=_robin_rhs(bc, space))
+            robin.append(entry)
             continue
         entries = dirichlet if bc["type"] == "dirichlet" else neumann
         kind = _weak_kind(bc) if weak else {}
+        where_it_holds: Dict[str, Any] = {}
+        _restrict(where_it_holds, bc, claimed, space, "adr_problem")
+        axis = AXES.get(bc.get("component"))
+        if axis is not None:
+            # a Cartesian component of a vector: the entry for that component alone, a scalar's value
+            if ranks[name] == 0:
+                raise SymbolicError("boundary condition on %s: the %s component of %s, which is a scalar"
+                                    % (bc["region"], bc["component"], name))
+            if axis >= dim:
+                raise SymbolicError("boundary condition on %s: a %d-dimensional vector has no %s component"
+                                    % (bc["region"], dim, bc["component"]))
         if bc.get("series") is not None:
             # Tabulated rather than written: a discharge hydrograph under
             # neumann, a stage hydrograph or a measured inlet value under
             # dirichlet. One number per time, so a vector wants one
             # condition per component.
-            entries.append({"component": name, "region": bc["region"], **selector,
-                            "series": _series(bc, name, ranks[name]), **kind})
+            entries.append({"component": name if axis is None else "%s_%d" % (name, axis),
+                            "region": bc["region"], **selector, **where_it_holds,
+                            "series": _series(bc, name, ranks[name] if axis is None else 0), **kind})
             continue
         if bc.get("formula") is not None:
             value = parse_expression(bc["formula"], space)
         elif bc.get("value") is not None:
             value = _number(bc["value"])
-            if ranks[name] == 1:
+            if ranks[name] == 1 and axis is None:
                 value = sympy.Matrix([value] * dim)
         else:
             raise SymbolicError("boundary condition on %s: give value or formula" % bc["region"])
-        for component, code in _components(value, name, ranks[name], space,
-                                           "boundary condition on %s" % bc["region"]).items():
+        if axis is not None:
+            _given(value, space, "boundary condition on %s" % bc["region"])
+            if isinstance(value, sympy.MatrixBase):
+                raise SymbolicError("boundary condition on %s: the %s component of %s is one number or "
+                                    "formula, not a vector" % (bc["region"], bc["component"], name))
+            by_component = {"%s_%d" % (name, axis): to_code(value)}
+        else:
+            by_component = _components(value, name, ranks[name], space,
+                                       "boundary condition on %s" % bc["region"])
+        for component, code in by_component.items():
             entries.append({"component": component, "region": bc["region"], **selector,
-                            "value": code, **kind})
+                            **where_it_holds, "value": code, **kind})
 
     initial = {}
     for ic in strong.get("initial_conditions") or []:
