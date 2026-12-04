@@ -1,5 +1,6 @@
 """C51: a weak form states its stabilization as terms (``stabilization:`` on a weak form), additive to the schema, and
-a runner's archive is not ``closed`` while an output built from an ADR form records no weak form."""
+a runner's archive (``closure.write(..., weak_forms=True)``) is not ``closed`` while an output built from an ADR form
+records no weak form."""
 
 import re
 from pathlib import Path
@@ -160,7 +161,9 @@ def test_a_runner_does_not_claim_closed_without_the_weak_form(tmp_path):
     assert state == "discretized"
     assert "records no weak form (transformations.discrete_to_weak)" in why
     path = tmp_path / "a.archive.ymf"
-    closure.write(path, spec, outputs)
+    closure.write(path, spec, outputs)                            # a writer that does not record it: as before
+    assert re.search(r"^ymf_state: closed$", path.read_text(encoding="utf-8"), re.M)
+    closure.write(path, spec, outputs, weak_forms=True)           # a runner that does
     assert re.search(r"^ymf_state: discretized$", path.read_text(encoding="utf-8"), re.M)
 
 
@@ -168,7 +171,7 @@ def test_with_its_weak_form_the_archive_is_closed(tmp_path):
     spec, outputs = _spec_with_outputs(tmp_path, weak=True)
     assert reached(dict(spec, outputs=outputs), weak_forms=True) == ("closed", "")
     path = tmp_path / "a.archive.ymf"
-    closure.write(path, spec, outputs)
+    closure.write(path, spec, outputs, weak_forms=True)
     assert re.search(r"^ymf_state: closed$", path.read_text(encoding="utf-8"), re.M)
     _, kept, _ = closure.load(path)
     assert set(kept) == set(outputs)
@@ -177,7 +180,7 @@ def test_with_its_weak_form_the_archive_is_closed(tmp_path):
 def test_an_old_archive_that_declares_closed_still_loads(tmp_path):
     spec, outputs = _spec_with_outputs(tmp_path, weak=False)
     path = tmp_path / "old.archive.ymf"
-    closure.write(path, spec, outputs)
+    closure.write(path, spec, outputs, weak_forms=True)
     text = path.read_text(encoding="utf-8")
     path.write_text(text.replace("ymf_state: discretized", "ymf_state: closed"), encoding="utf-8")
     _, kept, _ = closure.load(path)              # the loader's check does not ask for the weak form

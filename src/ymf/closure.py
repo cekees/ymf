@@ -319,13 +319,16 @@ def archive_stem(path: str | Path) -> str:
     return name
 
 
-def write(path: str | Path, spec: Dict[str, Any], outputs: Dict[str, Any]) -> None:
+def write(path: str | Path, spec: Dict[str, Any], outputs: Dict[str, Any], weak_forms: bool = False) -> None:
     """Write an archive: ``ymf:``, its ``ymf_state``, the realized spec, then
     ``outputs``. The state is the one the archive reaches (see ymf.state),
     whatever its input declared. The realized spec is written out
     (ymf.explicit): boundary-condition aliases and condition sets expanded,
     the coefficients of the state named with what they follow, every
-    sub-problem with its solver, regularization and lags in full."""
+    sub-problem with its solver, regularization and lags in full. A runner that records the weak form it solved with
+    every output (proteus ``pro run``, C51) passes ``weak_forms=True``, and the archive then claims ``closed`` only
+    while every output made from an ADR form has one (ymf.state.reached); a writer that does not record it (an older
+    proteus) keeps the state it always reached."""
     from ymf.explicit import explicit
     from ymf.state import reached
     # the closure records what was solved, with nothing left to a reader's
@@ -336,6 +339,5 @@ def write(path: str | Path, spec: Dict[str, Any], outputs: Dict[str, Any]) -> No
     document.pop("generated", None)     # it describes the input file, not this one
     if outputs:
         document["outputs"] = outputs
-    # the writer asks for the weak form an ADR-form output must record (C51); a loader does not
-    state, _ = reached(document, weak_forms=True)
+    state, _ = reached(document, weak_forms=weak_forms)
     write_document(path, dict({"ymf_state": state}, **document))

@@ -12,7 +12,7 @@ rediscover why a thing is the way it is. Open gaps are in
   tau, no constants, no shock capturing, no lag. It may now carry a `stabilization:` block (`method`, `tau`, `lagged`,
   `shock_capturing` as in a sub-problem's, and `tau_formulas`, `constants`, `symbols`, `terms`), checked on load and
   readable as a resolved block with `ymf.stabilization.of_weak_form`; every existing weak form validates unchanged
-  (`tests/test_weak_stabilization.py`). `ymf.state.reached(doc, weak_forms=True)` (what `closure.write` uses) keeps an
+  (`tests/test_weak_stabilization.py`). `ymf.state.reached(doc, weak_forms=True)` (what `closure.write(..., weak_forms=True)` uses; a writer that does not record the weak form, an older proteus, keeps the state it always reached) keeps an
   archive at `discretized` while an output made from an ADR form (`transformations.adr_to_discrete`) records no
   `transformations.discrete_to_weak`; the loader's check does not ask, so an old archive that declares `closed`
   still loads. An output with no ADR form (a split discretization's dispatch) owes none yet.

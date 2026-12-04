@@ -1455,8 +1455,8 @@ and the block adds what the method puts into the bilinear form: `tau_formulas` (
 (the numbers they are written with), `symbols` (what each symbol means) and `terms` (each stabilization term, named,
 as written in `bilinear`). A weak form without the block is valid as before; a runner that solves the problem derives
 the block itself and records the weak form it solved with every output (`transformations.discrete_to_weak`). A runner's
-archive is not `ymf_state: closed` while an output made from an ADR form records none (`reached(doc,
-weak_forms=True)`; a loader does not ask, so an archive from before the record loads in the state it declares).
+archive is not `ymf_state: closed` while an output made from an ADR form records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
+does not record it, so an archive from before the record loads in the state it declares).
 
 `vvuq` takes `verification` and `validation`, each with any content; the
 reference graph checks `vvuq.verification.reference`. The intended shape of
