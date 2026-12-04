@@ -495,6 +495,17 @@ def _check_stabilization(block: Any, where: str) -> None:
         raise VocabularyError(str(exc)) from None
 
 
+def _check_weak_form_stabilization(weak_form: Any, where: str) -> None:
+    block = weak_form.get("stabilization") if isinstance(weak_form, dict) else None
+    if block is None:
+        return
+    from ymf.stabilization import StabilizationError, weak_check
+    try:
+        weak_check(block, where + ".stabilization")
+    except StabilizationError as exc:
+        raise VocabularyError(str(exc)) from None
+
+
 def _check_lagged_coefficients(doc: Dict[str, Any], sub: Dict[str, Any], where: str) -> None:
     """``lagged_coefficients: {name: when}``: each name a coefficient of the model (not a field the sub-problem already
     reads from another, which ``lags`` lags), each ``when`` a LAG_WHEN word."""
@@ -659,6 +670,9 @@ def check(doc: Dict[str, Any]) -> None:
             if role in seen:
                 raise VocabularyError("%s: %s is already the role of %s" % (where, role, seen[role]))
             seen[role] = name
+    for weak_form in ((doc.get("model") or {}).get("weak_forms") or []):
+        _check_weak_form_stabilization(weak_form, "model.weak_forms[%s]" % (
+            weak_form.get("label", "?") if isinstance(weak_form, dict) else "?"))
     for entry in ((doc.get("solution_paths") or {}).get("discretizations") or []):
         if isinstance(entry, dict):
             _check_entry(doc, entry, family)

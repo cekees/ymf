@@ -336,5 +336,6 @@ def write(path: str | Path, spec: Dict[str, Any], outputs: Dict[str, Any]) -> No
     document.pop("generated", None)     # it describes the input file, not this one
     if outputs:
         document["outputs"] = outputs
-    state, _ = reached(document)
+    # the writer asks for the weak form an ADR-form output must record (C51); a loader does not
+    state, _ = reached(document, weak_forms=True)
     write_document(path, dict({"ymf_state": state}, **document))
