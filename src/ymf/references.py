@@ -386,7 +386,7 @@ _GAUGE_KEYS = {
     "point": (("fields", "points"), ("lines", "tags", "quantities", "moment_point")),
     "line": (("fields", "lines"), ("points", "tags", "quantities", "moment_point")),
     "line_integral": (("fields", "lines"), ("points", "tags", "quantities", "moment_point")),
-    "boundary_integral": (("tags", "quantities"), ("fields", "points", "lines")),
+    "boundary_integral": (("tags", "quantities"), ("fields", "points", "lines", "active_time")),
 }
 
 
@@ -410,6 +410,14 @@ def _check_gauges(doc: Dict[str, Any]) -> None:
         for key in refuses:
             if key in gauge:
                 raise YmfReferenceError("%s: a %s gauge takes no %s" % (where, kind, key))
+        window = gauge.get("active_time")
+        if window is not None:
+            if len(window) != 2:
+                raise YmfReferenceError("%s: active_time is a window [t0, t1], not %d numbers"
+                                        % (where, len(window)))
+            if not float(window[0]) < float(window[1]):
+                raise YmfReferenceError("%s: active_time [%s, %s] is empty: t0 must be less than t1"
+                                        % (where, window[0], window[1]))
         if complete and names:
             for field in gauge.get("fields") or []:
                 _check(field, sorted(names), where + ".fields", "unknown or coefficient")

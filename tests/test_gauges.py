@@ -7,6 +7,7 @@ RANS3PF's history files.
 """
 
 import copy
+import shutil
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,32 @@ def test_a_boundary_integral_gauge(dambreak):
      "do not all have the same dimension"),
 ])
 def test_what_a_gauge_needs_is_checked(dambreak, gauge, message):
+    with pytest.raises(YmfReferenceError, match=message):
+        resolve(_with(dambreak, gauge))
+
+
+def test_a_gauge_carries_its_time_window(tmp_path):
+    """A window read from text passes the schema and the reference checks and is in the loaded document."""
+    text = (TWO_PHASE / "dambreak.ymf").read_text(encoding="utf-8")
+    assert text.count("file: pressure.csv") == 1
+    shutil.copytree(TWO_PHASE, tmp_path / "two_phase")
+    path = tmp_path / "two_phase" / "dambreak.ymf"
+    path.write_text(text.replace("file: pressure.csv", "file: pressure.csv\n      active_time: [0.01, 2.0]"),
+                    encoding="utf-8")
+    doc = load_ymf(path)
+    resolve(doc)
+    assert {g["name"]: g.get("active_time") for g in doc["model"]["gauges"]}["pressure"] == [0.01, 2.0]
+
+
+@pytest.mark.parametrize("gauge, message", [
+    ({"kind": "point", "fields": ["p"], "points": [[0.0, 0.0]], "active_time": [0.5]},
+     "active_time is a window \\[t0, t1\\], not 1 numbers"),
+    ({"kind": "point", "fields": ["p"], "points": [[0.0, 0.0]], "active_time": [2.0, 0.5]},
+     "active_time \\[2.0, 0.5\\] is empty"),
+    ({"kind": "boundary_integral", "tags": ["walls"], "quantities": ["force"], "active_time": [0.0, 1.0]},
+     "takes no active_time"),
+])
+def test_what_a_time_window_needs_is_checked(dambreak, gauge, message):
     with pytest.raises(YmfReferenceError, match=message):
         resolve(_with(dambreak, gauge))
 

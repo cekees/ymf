@@ -7,6 +7,10 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-04: a gauge's time window.** A point, line or line-integral gauge carries `active_time: [t0, t1]` (a deck's
+  `activeTime=(t0, t1)`): it samples only in that window, and none means the whole run. Checked on load: two numbers, t0
+  less than t1; a boundary-integral gauge takes none (Proteus's force history files have no window). Before this a spec
+  with a gauge that starts late wrote the rows before it too (Proteus's Torino-style gauges start at t = 0.01).
 - **2026-12-02: a part of a boundary and a Cartesian component in one ADR system.** `adr_problem` refused any
   condition with a `part` or a Cartesian `component` ("runs in a split discretization's solver"), so a scalar ADR spec
   could not set a Dirichlet value on part of a side. Its `dirichlet`, `neumann` and `robin` entries now carry `part`

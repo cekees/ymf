@@ -657,6 +657,8 @@ GaugeDef = Map({
     Optional("quantities"): Seq(GaugeQuantityEnum),
     Optional("moment_point"): Seq(Float()),
     Optional("sample_rate"): Float(),
+    # point, line, line_integral: the window [t0, t1] the gauge samples in (a deck's activeTime); none: the whole run
+    Optional("active_time"): Seq(Float()),
     Optional("file"): Str(),
 })
 
