@@ -5,6 +5,20 @@ closed, newest first, with the commit that closed each, so that nobody has to
 rediscover why a thing is the way it is. Open gaps are in
 [problem-specification.md § Known gaps](problem-specification.md#known-gaps).
 
+## 2026-12
+
+- **2026-12-02: a part of a boundary and a Cartesian component in one ADR system.** `adr_problem` refused any
+  condition with a `part` or a Cartesian `component` ("runs in a split discretization's solver"), so a scalar ADR spec
+  could not set a Dirichlet value on part of a side. Its `dirichlet`, `neumann` and `robin` entries now carry `part`
+  (boolean code using `tol`) when the condition has one and `excluding` (a list of codes) when it has none and other
+  conditions on its variable, on an overlapping component, claim parts of its region: the same words `split_problem`
+  gives, with the same rule (an entry holds where its region does and, if it has a part, the part does, or, if it has
+  none, none of the excluded ones do). A vector's `x`, `y`, `z` component is the entry of that component alone
+  (`v_0`, ...), its value a scalar. No entry of a spec without a part or a component gains a key (checked over every
+  example that is one ADR system). Still refused in one system: the normal and tangential part of a vector, `only`,
+  and `trace` (another sub-problem's boundary values: one system has none, so it does not fall out and stays a split
+  discretization's).
+
 ## 2026-11
 
 - **2026-11-30: a weakly imposed Dirichlet condition and a stated quadrature degree.** `adr_problem` refused any

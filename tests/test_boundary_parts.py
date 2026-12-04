@@ -189,14 +189,7 @@ def test_a_2d_vector_has_no_z_component():
         split_problem(spec, "convex_limited")
 
 
-def test_one_adr_system_runs_no_part():
-    from ymf.schema import load_ymf
-    from ymf.symbolic import adr_problem
-    doc = load_ymf(Path(__file__).parent.parent / "examples" / "poisson.ymf")
-    bc = doc["model"]["strong_form"]["boundary_conditions"][0]
-    bc["part"] = "x = 0"
-    with pytest.raises(SymbolicError, match="on the part x = 0 runs in a split discretization's solver"):
-        adr_problem(doc)
+# (one ADR system now runs a part and a Cartesian component: tests/test_adr_boundary_parts.py)
 
 
 # -- an archive keeps them ---------------------------------------------------------------------------------------------

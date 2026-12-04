@@ -224,7 +224,19 @@ those, so a reader applies each entry as written and decides no precedence.
 A Cartesian component's entry acts on that one component (`components:
 [q_0]`). Refused on load: a part that is the whole region (`∂Ω`), a part on
 a periodic condition, a Cartesian component on slip, open, robin or
-periodic. `adr_problem` (one system) runs neither a part nor a component.
+periodic. `adr_problem` (one system) carries both, the same way (round 9): its `dirichlet`, `neumann` and `robin`
+entries gain `part` and `excluding` (code, beside `where` or `flags`) when the spec has them, a vector's Cartesian
+component gives the entry of that component alone (`v_0` for `x`) with a scalar value, and an entry of a spec without
+either has exactly the keys it had. A condition on the normal or tangential part of a vector, `only` inflow or
+outflow, and a `trace` stay a split discretization's.
+
+```yaml
+# Poisson, the value on part of the side x = 0, no flux elsewhere
+boundary_regions: [{name: all_boundaries, where: "∂Ω"}]
+boundary_conditions:
+  - {region: all_boundaries, part: "x = 0 and 0.25 ≤ y ≤ 0.75", variable: u, type: dirichlet, formula: "cos(πy)"}
+  - {region: all_boundaries, variable: u, type: neumann, value: 0.0}
+```
 Parts of one region and variable should not overlap; that is not checked.
 
 **A value from another sub-problem's trace** (round 7). In a split
