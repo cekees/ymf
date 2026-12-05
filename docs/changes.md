@@ -7,6 +7,10 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-04: a gauge's time window.** A point, line or line-integral gauge carries `active_time: [t0, t1]` (a deck's
+  `activeTime=(t0, t1)`): it samples only in that window, and none means the whole run. Checked on load: two numbers, t0
+  less than t1; a boundary-integral gauge takes none (Proteus's force history files have no window). Before this a spec
+  with a gauge that starts late wrote the rows before it too (Proteus's Torino-style gauges start at t = 0.01).
 - **2026-12-04: a weak form states its stabilization as terms; closed needs the weak form that was solved (C51 round 1).**
   A weak form said its stabilization in one word (`stabilization_method: SUPG/PSPG`) and a prose line in `bilinear`: no
   tau, no constants, no shock capturing, no lag. It may now carry a `stabilization:` block (`method`, `tau`, `lagged`,

@@ -830,7 +830,10 @@ its two ends. A `boundary_integral` gauge integrates `quantities`
 (`wetted_area`, `force_pressure`, `force_viscous`, `force`, `moment`, the
 moment about `moment_point`) over each boundary region in `tags`. Checked
 on load: what each kind needs and may not have, that fields and tags
-exist, and that a gauge's points share one dimension. A solver reads them;
+exist, and that a gauge's points share one dimension. A point, line or
+line-integral gauge may carry `active_time: [t0, t1]`, the window of the
+run it samples in (a deck's `activeTime`; none: the whole run): two
+numbers, t0 < t1. A solver reads them;
 Proteus's reader is C22's next step.
 
 ## Splitting a discretization into sub-problems
