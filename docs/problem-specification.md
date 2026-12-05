@@ -1451,6 +1451,16 @@ solver derives the weak form from the strong one (Proteus integrates the
 flux terms by parts), and the weak form's `stabilization_method` selects
 what the solver adds.
 
+A weak form may also state its stabilization as terms, in a `stabilization:` block (checked on load by
+`ymf.stabilization.weak_check`): `method`, `tau`, `lagged` and `shock_capturing` are a sub-problem's own
+`stabilization:` words (`ymf.stabilization.resolve`, which `ymf.stabilization.of_weak_form` applies to a weak form),
+and the block adds what the method puts into the bilinear form: `tau_formulas` (each tau as a formula), `constants`
+(the numbers they are written with), `symbols` (what each symbol means) and `terms` (each stabilization term, named,
+as written in `bilinear`). A weak form without the block is valid as before; a runner that solves the problem derives
+the block itself and records the weak form it solved with every output (`transformations.discrete_to_weak`). A runner's
+archive is not `ymf_state: closed` while an output made from an ADR form records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
+does not record it, so an archive from before the record loads in the state it declares).
+
 `vvuq` takes `verification` and `validation`, each with any content; the
 reference graph checks `vvuq.verification.reference`. The intended shape of
 the rest is in [schema v0.1 § 3](history/schema-v0.1.md#3-vvuq-results). The
