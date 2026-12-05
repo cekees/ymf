@@ -50,8 +50,8 @@ from typing import Any, Dict, List, Optional
 
 from ymf.vocabulary import SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
 
-__all__ = ["StabilizationError", "TAU_FORMS", "TAKES", "SHOCK_CAPTURING_KEYS", "resolve", "check", "for_subproblem", "missing",
-           "generator_needs"]
+__all__ = ["StabilizationError", "TAU_FORMS", "TAKES", "SHOCK_CAPTURING_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
+           "for_subproblem", "missing", "generator_needs", "weak_check", "of_weak_form"]
 
 
 class StabilizationError(ValueError):
@@ -194,6 +194,45 @@ def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
 def check(block: Any, where: str = "stabilization") -> Dict[str, Any]:
     """:func:`resolve`, under the name vocabulary checks use."""
     return resolve(block, where)
+
+
+#: the keys a weak form's ``stabilization`` block has beside the stabilization block's own (method, tau, lagged,
+#: shock_capturing): what the method adds to the bilinear form
+WEAK_FORM_KEYS = ("tau_formulas", "constants", "symbols", "terms")
+
+
+def of_weak_form(weak_form: Dict[str, Any], where: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The stabilization block a weak form states, resolved (:func:`resolve`: what a sub-problem's ``stabilization:``
+    gives, and what the kernel generator reads), or None when the weak form states none (only its prose
+    ``stabilization_method``). The extra keys of a weak form (:data:`WEAK_FORM_KEYS`) are left out: they describe the
+    terms, which the method and its parameters already name."""
+    block = (weak_form or {}).get("stabilization")
+    if block is None:
+        return None
+    where = where or "weak form %s stabilization" % ((weak_form or {}).get("label", "?"),)
+    if not isinstance(block, dict):
+        raise StabilizationError("%s: a block with method:, tau_formulas, constants, symbols, terms" % (where,))
+    return resolve({k: v for k, v in block.items() if k not in WEAK_FORM_KEYS}, where)
+
+
+def weak_check(block: Any, where: str = "stabilization") -> Dict[str, Any]:
+    """A weak form's ``stabilization`` block, checked: the method and its parameters as :func:`resolve` takes them,
+    and the formulas, constants and terms well formed (named, non-empty text, numbers). Returns the resolved block."""
+    if not isinstance(block, dict):
+        raise StabilizationError("%s: a block with method:, tau_formulas, constants, symbols, terms" % (where,))
+    resolved = resolve({k: v for k, v in block.items() if k not in WEAK_FORM_KEYS}, where)
+    for key in ("tau_formulas", "symbols", "terms"):
+        for name, text in (block.get(key) or {}).items():
+            if not str(name).strip() or not str(text).strip():
+                raise StabilizationError("%s.%s: %r is empty" % (where, key, name))
+    for name, value in (block.get("constants") or {}).items():
+        if not str(name).strip():
+            raise StabilizationError("%s.constants: a constant needs a name" % (where,))
+        _number(value, "%s.constants.%s" % (where, name))
+    if resolved["method"] in ("SUPG", "ASGS", "residual_shock_capturing") and not block.get("terms"):
+        raise StabilizationError("%s: %s adds terms to the bilinear form; state them under terms" % (
+            where, resolved["method"]))
+    return resolved
 
 
 def for_subproblem(entry: Dict[str, Any], sub: Dict[str, Any]) -> Optional[Dict[str, Any]]:
