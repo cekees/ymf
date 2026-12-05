@@ -7,6 +7,19 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-04: a gauge's time window.** A point, line or line-integral gauge carries `active_time: [t0, t1]` (a deck's
+  `activeTime=(t0, t1)`): it samples only in that window, and none means the whole run. Checked on load: two numbers, t0
+  less than t1; a boundary-integral gauge takes none (Proteus's force history files have no window). Before this a spec
+  with a gauge that starts late wrote the rows before it too (Proteus's Torino-style gauges start at t = 0.01).
+- **2026-12-04: a weak form states its stabilization as terms; closed needs the weak form that was solved (C51 round 1).**
+  A weak form said its stabilization in one word (`stabilization_method: SUPG/PSPG`) and a prose line in `bilinear`: no
+  tau, no constants, no shock capturing, no lag. It may now carry a `stabilization:` block (`method`, `tau`, `lagged`,
+  `shock_capturing` as in a sub-problem's, and `tau_formulas`, `constants`, `symbols`, `terms`), checked on load and
+  readable as a resolved block with `ymf.stabilization.of_weak_form`; every existing weak form validates unchanged
+  (`tests/test_weak_stabilization.py`). `ymf.state.reached(doc, weak_forms=True)` (what `closure.write(..., weak_forms=True)` uses; a writer that does not record the weak form, an older proteus, keeps the state it always reached) keeps an
+  archive at `discretized` while an output made from an ADR form (`transformations.adr_to_discrete`) records no
+  `transformations.discrete_to_weak`; the loader's check does not ask, so an old archive that declares `closed`
+  still loads. An output with no ADR form (a split discretization's dispatch) owes none yet.
 - **2026-12-02: a part of a boundary and a Cartesian component in one ADR system.** `adr_problem` refused any
   condition with a `part` or a Cartesian `component` ("runs in a split discretization's solver"), so a scalar ADR spec
   could not set a Dirichlet value on part of a side. Its `dirichlet`, `neumann` and `robin` entries now carry `part`

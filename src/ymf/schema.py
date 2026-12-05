@@ -66,24 +66,6 @@ UnitConventionEnum = Enum(["SI", "CGS", "US", "dimensionless"])
 # v0.1 building blocks (unchanged)
 # ---------------------------------------------------------------------------
 
-WeakFormDef = Map(
-    {
-        "label": Str(),
-        "provenance": ProvenanceEnum,
-        "derivation": Str(),
-        "solution_spaces": Map({"trial": Str(), "test": Str()}),
-        Optional("inf_sup_stability"): Str(),
-        Optional("existence_note"): Str(),
-        Optional("uniqueness_note"): Str(),
-        Optional("regularity_note"): Str(),
-        "bilinear": Str(),
-        "linear": Str(),
-        Optional("boundary_conditions"): Str(),
-        Optional("stabilization_method"): Str(),
-        Optional("notes"): Str(),
-    }
-)
-
 # A space: family and order, and where they apply the basis, the nodes of a
 # Lagrange basis and the Bernstein operator (ymf.spaces, checked on load).
 SpaceDef = Map(
@@ -120,6 +102,45 @@ StabilizationDef = Str() | Map(
         Optional("lagged"): Bool(),
         Optional("lag"): Bool(),
         Optional("shock_capturing"): ShockCapturingDef,
+    }
+)
+
+# What a weak form says of its stabilization, as terms rather than a sentence (ymf.stabilization.weak_check, checked on
+# load). ``method``, ``tau``, ``lagged`` and ``shock_capturing`` are a stabilization block's own (StabilizationDef, what
+# ymf.stabilization.resolve reads and the kernel generator takes); the rest says what the method adds to the bilinear
+# form: ``tau_formulas`` (each tau as a formula in the symbols of ``constants``), ``constants`` (the numbers the tau
+# formulas and the terms are written with), ``symbols`` (what each symbol of the formulas and terms means) and
+# ``terms`` (each stabilization term, named, as written in ``bilinear``).
+WeakStabilizationDef = Map(
+    {
+        "method": Str(),
+        Optional("tau"): Str(),
+        Optional("lagged"): Bool(),
+        Optional("shock_capturing"): ShockCapturingDef,
+        Optional("tau_formulas"): MapPattern(Str(), Str()),
+        Optional("constants"): MapPattern(Str(), Float()),
+        Optional("symbols"): MapPattern(Str(), Str()),
+        Optional("terms"): MapPattern(Str(), Str()),
+    }
+)
+
+WeakFormDef = Map(
+    {
+        "label": Str(),
+        "provenance": ProvenanceEnum,
+        "derivation": Str(),
+        "solution_spaces": Map({"trial": Str(), "test": Str()}),
+        Optional("inf_sup_stability"): Str(),
+        Optional("existence_note"): Str(),
+        Optional("uniqueness_note"): Str(),
+        Optional("regularity_note"): Str(),
+        "bilinear": Str(),
+        "linear": Str(),
+        Optional("boundary_conditions"): Str(),
+        Optional("stabilization_method"): Str(),
+        # the stabilization as terms (additive: a weak form without it validates as before)
+        Optional("stabilization"): WeakStabilizationDef,
+        Optional("notes"): Str(),
     }
 )
 
@@ -657,6 +678,8 @@ GaugeDef = Map({
     Optional("quantities"): Seq(GaugeQuantityEnum),
     Optional("moment_point"): Seq(Float()),
     Optional("sample_rate"): Float(),
+    # point, line, line_integral: the window [t0, t1] the gauge samples in (a deck's activeTime); none: the whole run
+    Optional("active_time"): Seq(Float()),
     Optional("file"): Str(),
 })
 
