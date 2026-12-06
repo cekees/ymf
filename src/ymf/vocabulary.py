@@ -272,7 +272,7 @@ TAU_FORMS: Dict[str, str] = {
 #: the keys of a ``stabilization`` block beside ``method`` (ymf.stabilization says which method reads which)
 STABILIZATION_KEYS: Dict[str, str] = {
     "tau": "the length scale, a TAU_FORMS word",
-    "lagged": "the subgrid (tau) error is taken from the previous step (proteus SubgridError lag)",
+    "lagged": "tau's advective velocity is the previous time level's (true) or the current iterate's (false)",
     "shock_capturing": "the residual-based shock-capturing viscosity: a block of SHOCK_CAPTURING_KEYS, or none",
 }
 

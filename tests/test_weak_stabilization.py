@@ -126,12 +126,13 @@ def test_the_schema_refuses_an_unknown_key_in_the_block(tmp_path):
 # --- the state a runner writes -----------------------------------------------------------------------------------
 
 
-def _spec_with_outputs(tmp_path, weak):
-    """The Kovasznay spec closed with a fake output per planned key; ``weak`` puts a weak form on each."""
+def _spec_with_outputs(tmp_path, weak, first="adr_to_discrete"):
+    """The Kovasznay spec closed with a fake output per planned key; ``weak`` puts a weak form on each; ``first`` is
+    the step that says how it was discretized (a split discretization's is ``dispatch``)."""
     spec = load_composed(_write(tmp_path, KOVASZNAY), check_state=False)
     outputs = {}
     for key, name, realization in closure.planned_outputs(spec):
-        steps = {"strong_to_adr": {"by": "x"}, "adr_to_discrete": {"by": "x"}}
+        steps = {"strong_to_adr": {"by": "x"}, first: {"by": "x"}}
         if weak:
             steps["discrete_to_weak"] = {"by": "x", "weak_form": {"label": "w"}}
         outputs[key] = {"realization": realization, "transformations": steps}
@@ -147,7 +148,8 @@ def _write(tmp_path, text):
 def test_an_output_owes_a_weak_form_when_it_solved_an_adr_form_and_records_none():
     assert owes_weak_form({"transformations": {"adr_to_discrete": {}}})
     assert not owes_weak_form({"transformations": {"adr_to_discrete": {}, "discrete_to_weak": {}}})
-    assert not owes_weak_form({"transformations": {"dispatch": {}}})      # a split output: no ADR form, none owed yet
+    assert owes_weak_form({"transformations": {"dispatch": {}}})          # a split output owes it too (C51 round 2)
+    assert not owes_weak_form({"transformations": {"dispatch": {}, "discrete_to_weak": {}}})
     assert not owes_weak_form({})
 
 
@@ -165,6 +167,14 @@ def test_a_runner_does_not_claim_closed_without_the_weak_form(tmp_path):
     assert re.search(r"^ymf_state: closed$", path.read_text(encoding="utf-8"), re.M)
     closure.write(path, spec, outputs, weak_forms=True)           # a runner that does
     assert re.search(r"^ymf_state: discretized$", path.read_text(encoding="utf-8"), re.M)
+
+
+@pytest.mark.parametrize("first", ["adr_to_discrete", "dispatch"])
+def test_a_split_discretizations_output_owes_its_weak_form_as_an_adr_one_does(tmp_path, first):
+    spec, outputs = _spec_with_outputs(tmp_path, weak=False, first=first)
+    assert reached(dict(spec, outputs=outputs), weak_forms=True)[0] == "discretized"
+    spec, outputs = _spec_with_outputs(tmp_path, weak=True, first=first)
+    assert reached(dict(spec, outputs=outputs), weak_forms=True) == ("closed", "")
 
 
 def test_with_its_weak_form_the_archive_is_closed(tmp_path):
