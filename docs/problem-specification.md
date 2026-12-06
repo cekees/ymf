@@ -1051,7 +1051,7 @@ of ASGS) and every other argument of tau (the mass term, the diffusion, the reac
 `lagged: false` takes tau's velocity from the current iterate too. A solver that implements less or more than that
 states it in the weak form it records (`weak_forms.<name>.stabilization.symbols`) or refuses the word: proteus's VOF,
 NCLS and RDLS kernels always take the current velocity (`lagged: true` is refused for them), RANS2P's `SubgridError(lag=True)` lags
-the velocity of tau_v and delays the lag by one step (the first step is unlagged), and its hand-written ADR class
+the velocity of tau_v and of its adjoint terms (more than the word says) and delays the lag by one step (the first step is unlagged), and its hand-written ADR class
 (`AdvectionDiffusionReaction_ASGS(lag=True)`) freezes the whole of tau and the residual's coefficients, which is *not*
 this meaning and is not what `lagged: true` selects. `shock_capturing.lagged` is a different statement: the viscosity is
 taken from the previous step (true) or the current iterate (false).
