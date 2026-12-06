@@ -22,12 +22,11 @@ writing an archive -- write the state it has reached.
 through composition.
 
 The weak form is part of the closure: an output a runner made from an ADR
-form records the weak form it solved (``transformations.discrete_to_weak``,
-C51), and a runner asks :func:`reached` for ``weak_forms=True`` so that an
-archive does not claim ``closed`` while an output lacks one. A loader does
-not ask: an archive written before the record existed still loads in the
-state it declares. An output made another way (a split discretization,
-which records its dispatch) has no ADR form and owes none yet.
+form or a split discretization's dispatch records the weak form it solved
+(``transformations.discrete_to_weak``, C51), and a runner asks :func:`reached`
+for ``weak_forms=True`` so that an archive does not claim ``closed`` while an
+output lacks one. A loader does not ask: an archive written before the record
+existed still loads in the state it declares.
 """
 
 from __future__ import annotations
@@ -64,9 +63,10 @@ class Branch:
 
 
 def owes_weak_form(output: Dict[str, Any]) -> bool:
-    """Whether an output solved an ADR form (``adr_to_discrete``) and records no weak form (``discrete_to_weak``)."""
+    """Whether an output solved an ADR form (``adr_to_discrete``) or a split discretization (``dispatch``) and records
+    no weak form (``discrete_to_weak``)."""
     steps = (output or {}).get("transformations") or {}
-    return "adr_to_discrete" in steps and "discrete_to_weak" not in steps
+    return ("adr_to_discrete" in steps or "dispatch" in steps) and "discrete_to_weak" not in steps
 
 
 def branches(doc: Dict[str, Any], weak_forms: bool = False) -> List[Branch]:

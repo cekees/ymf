@@ -1040,9 +1040,24 @@ sub-problems (a sub-problem's block replaces the entry's whole):
 stabilization:
   method: SUPG                    # or a bare word: stabilization: SUPG
   tau: metric                     # metric (G, proteus useMetrics 1) | element_size (h, useMetrics 0)
-  lagged: false                   # the subgrid error taken from the previous step
+  lagged: false                   # tau's advective velocity from the previous time level (true) or the current iterate (false)
   shock_capturing: {factor: 0.5, beta: 1.5, reference: 1.0, lagged: true}    # or: none
 ```
+
+**What `lagged` means** (decided 2026-12-06). For SUPG and ASGS, `lagged: true` says the advective velocity in the
+stabilization parameter tau is the previous time level's: tau is frozen within the step's nonlinear iterations. The
+strong residual R, the adjoint terms in the test function (`v·∇w`, `∇·(A∇w)`, `r' w`, the pressure and divergence terms
+of ASGS) and every other argument of tau (the mass term, the diffusion, the reaction) keep the current iterate;
+`lagged: false` takes tau's velocity from the current iterate too. A solver that implements less or more than that
+states it in the weak form it records (`weak_forms.<name>.stabilization.symbols`) or refuses the word. Among proteus's
+kernels: RDLS's `lag_subgridError = 1` is exactly this meaning (tau's dH from the previous accepted step, `dH_sge` copied
+by `updateSubgridErrorHistory` once per step, the residual and adjoint current), but the RDLS model's SubgridError
+pins `lag=False` (RDLS.py:20-31), so the dispatch refuses `lagged: true` for it; VOF and NCLS have no subgrid lag at all
+(also refused); RANS2P's `SubgridError(lag=True)` lags the velocity of tau_v and of its adjoint terms (more than the word
+says) and delays the lag by one step (the first step is unlagged); the hand-written ADR class
+(`AdvectionDiffusionReaction_ASGS(lag=True)`, `tau_last`) freezes the whole of tau, the mass term included, and the
+residual's coefficients, which is not this meaning and is not what `lagged: true` selects. `shock_capturing.lagged` is a different statement: the viscosity is
+taken from the previous step (true) or the current iterate (false).
 
 SUPG and ASGS read `tau`, `lagged`, `shock_capturing`; `residual_shock_capturing` reads `tau` and `shock_capturing`;
 the entropy and graph viscosities read none (their parameters are the scheme's options). `beta` is in [1, 2],
@@ -1458,7 +1473,7 @@ and the block adds what the method puts into the bilinear form: `tau_formulas` (
 (the numbers they are written with), `symbols` (what each symbol means) and `terms` (each stabilization term, named,
 as written in `bilinear`). A weak form without the block is valid as before; a runner that solves the problem derives
 the block itself and records the weak form it solved with every output (`transformations.discrete_to_weak`). A runner's
-archive is not `ymf_state: closed` while an output made from an ADR form records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
+archive is not `ymf_state: closed` while an output made from an ADR form or a split discretization's dispatch records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
 does not record it, so an archive from before the record loads in the state it declares).
 
 `vvuq` takes `verification` and `validation`, each with any content; the

@@ -7,7 +7,7 @@ or as a block::
     stabilization:
       method: SUPG
       tau: metric                    # the length scale: the element metric G (proteus useMetrics 1) or the size h (0)
-      lagged: false                  # the subgrid (tau) error taken from the previous step (SubgridError lag)
+      lagged: false                  # tau's advective velocity from the previous time level (true) or the current iterate (false)
       shock_capturing:
         factor: 0.5                  # the shock-capturing viscosity's coefficient (shockCapturingFactor, sc_c)
         beta: 1.5                    # the exponent of the gradient it is scaled by (sc_beta; 1 = classical)

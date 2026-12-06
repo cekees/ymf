@@ -7,6 +7,15 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-06: a split discretization's output owes its weak form; the meaning of `lagged` (C51 round 2).**
+  `ymf.state.owes_weak_form` exempted an output with no `adr_to_discrete` (a split discretization's
+  `transformations.dispatch`); proteus's dispatcher now records the weak form it solves per sub-problem
+  (`discrete_to_weak.weak_forms`), so such an output owes one too, and `reached(doc, weak_forms=True)` keeps an archive
+  at `discretized` while one lacks it. The loader's check still does not ask: an old archive that declares `closed`
+  still loads. No schema change. `stabilization.lagged` has a stated meaning (problem-specification.md, Stabilization):
+  the advective velocity in tau is the previous time level's; the residual, the adjoint terms and the other arguments of
+  tau keep the current iterate. Before it read "the subgrid error taken from the previous step", which names a proteus
+  class's lag that freezes more than that.
 - **2026-12-04: a gauge's time window.** A point, line or line-integral gauge carries `active_time: [t0, t1]` (a deck's
   `activeTime=(t0, t1)`): it samples only in that window, and none means the whole run. Checked on load: two numbers, t0
   less than t1; a boundary-integral gauge takes none (Proteus's force history files have no window). Before this a spec
