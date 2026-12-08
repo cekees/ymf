@@ -981,7 +981,7 @@ checked on load, so that a second solver reads the same ones:
 | `stabilization.method` | `ASGS`, `SUPG`, `residual_shock_capturing`, `entropy_viscosity`, `graph_viscosity_smoothness`, `graph_viscosity_entropy_residual`, `none` |
 | `discretization.scheme` and its options | `graph_viscosity_convex_limiting`: `entropy_viscosity_coefficient`, `lumped_mass`, `bounds_relaxation` (and `time_integration`, `outputs`, `dt` for every scheme) |
 | `step_control.type` | `min_cfl`, `fixed` |
-| `regularize.*.by` | `smoothed_heaviside`, `smoothed_sign`, `wet_dry_cutoff` |
+| `regularize.*.by` | `smoothed_heaviside`, `smoothed_sign`, `wet_dry_cutoff`, `exact_cut_cells` |
 | `binds.*.meaning` | `element_size`, `dry_depth` |
 | `writes_back` | `replace`, `add`, `mass_quadrature` |
 | `linear_solver` | `direct`, `iterative`; `superlu`, `mumps`, `umfpack`, `petsc` |
@@ -1099,6 +1099,24 @@ face term (the engine's Strong, WeakDirichlet and Flux). An alias gives its kind
 **Porosity** is a coefficient with `role: porosity`; `dambreak_porous.ymf` states it in the two-phase model's
 continuity, momentum, VOF and MCorr equations. A sub-problem's record lists the roles of the coefficients it uses
 (`coefficient_roles`), so a generator finds the porosity by its role.
+
+**A coefficient the solver supplies at each point.** A sub-problem's `lags` may read a coefficient of the model `via: driver`:
+`lags: {θ: {via: driver, at: current_step}}`. The coefficient is then a scalar field the solver fills at every quadrature
+point (and face point) of the sub-problem, in place of its `formula` or `value`: the porosity the flow model of a Proteus run
+keeps in `q_porosity`, which no expression of `x` states. `split_problem` reads it as a known field (`reads: {θ: {at, via:
+driver, components: [θ]}}`), so `∂(θ χh)/∂t + ∇·(θ v χh) = 0` has `m = χh*θ`, `df = (v_0*θ, v_1*θ)` with no derivative
+in `θ`. Checked on load: the name is a coefficient of the model; no `of` or `carried_by`; a coefficient that follows an
+unknown (`depends_on`) is a function of the state and is refused. A sub-problem that does not say it keeps the coefficient's
+formula (the NCLS equation carries no porosity at all).
+
+**An exact cut-cell sign.** `regularize: {sign: {by: exact_cut_cells}}` (or `heaviside`; the entry's and a sub-problem's,
+as the smoothed words) states Proteus's `useExact` redistancing and mass correction: `heaviside(a)` and `sign(a)` of a field
+`a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the
+element's nodal values of `a`) and are the sharp `±1` on the others; there is no width (one may be written and is not
+read). `a` is no pointwise function, so the solver supplies the integral as a field `H_a` the split reads `via: driver`
+(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument must be a
+field the sub-problem reads, not an unknown (a derivative of the element's fit in `u` is not what the weak form
+differentiates): MCorr's own `useExact`, the exact Heaviside of `φ + φc`, is not stated by it.
 
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure

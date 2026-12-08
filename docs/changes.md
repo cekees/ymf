@@ -7,6 +7,12 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-08: two words a kernel generator constructed by hand (C19 row E).** (1) `lags: {θ: {via: driver, at:
+  current_step}}`: a coefficient of the model the solver supplies at each point (Proteus's `q_porosity`) in place of its
+  formula; the split reads it as a known field. (2) `regularize: {sign: {by: exact_cut_cells}}` (and `heaviside`): the
+  cut-cell sign of Proteus's `useExact`, a field `H_a` per point the solver supplies (`via: driver`), `sign` = `2 H_a - 1`;
+  width optional and unread; an unknown as argument refused. Both are new keys/words, no existing spec changes
+  (`tests/test_driver_fields.py`). The C19 generator's `make_inputs.py` wrote both by editing the split's JSON.
 - **2026-12-06: a split discretization's output owes its weak form; the meaning of `lagged` (C51 round 2).**
   `ymf.state.owes_weak_form` exempted an output with no `adr_to_discrete` (a split discretization's
   `transformations.dispatch`); proteus's dispatcher now records the weak form it solves per sub-problem
