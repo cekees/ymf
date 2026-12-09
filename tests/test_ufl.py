@@ -24,6 +24,7 @@ from ymf.symbolic.ufl import CONSTANTS, UFLRefusal, finite_elements, forms  # no
 HERE = Path(__file__).parent
 EXAMPLES = HERE.parent / "examples"
 PE1000 = HERE / "fixtures" / "ufl" / "adr_supg_pe1000.ymf"
+MIXED = HERE / "fixtures" / "ufl" / "poisson_mixed_bc.ymf"
 
 
 def load(path):
@@ -93,6 +94,22 @@ def test_the_galerkin_form_has_the_by_parts_boundary_term_of_the_advective_flux(
     assert kinds == {"cell", "exterior_facet"}
     # no advection (poisson): no boundary integral at all
     assert {i.integral_type() for i in forms(example("poisson"), "P1_linear").F.integrals()} == {"cell"}
+
+
+def test_neumann_and_robin_on_tagged_regions_integrate_over_their_own_facets_and_dirichlet_stays_data():
+    f = forms(load(MIXED), "P2")
+    assert [(d["component"], d["tags"], d["where"]) for d in f.dirichlet] == [("u", [1, 4], None)]
+    facet_ids = sorted(i.subdomain_id() for i in f.F.integrals() if i.integral_type() == "exterior_facet")
+    assert facet_ids == [2, 3]                    # the right (neumann) and the top (robin); nothing on the walls
+    lowered(f.J)
+
+
+def test_a_neumann_region_chosen_by_a_predicate_is_refused_with_the_way_out():
+    doc = example("poisson")
+    doc["model"]["strong_form"]["boundary_regions"] = [{"name": "all_boundaries", "where": "x = 0"}]
+    doc["model"]["strong_form"]["boundary_conditions"][0]["type"] = "neumann"
+    with pytest.raises(UFLRefusal, match="tags"):
+        forms(doc, "P1_linear")
 
 
 # --- the taus are the ones Proteus records ----------------------------------------------------------------------------

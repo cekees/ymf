@@ -90,7 +90,8 @@ Each raises `UFLRefusal` (a `SymbolicError`) naming the thing.
 
 `tests/test_ufl.py` builds, differentiates and lowers the forms of `poisson`, `heat_equation`, `nonlinear_diffusion`,
 a steady advection-diffusion at a Peclet number of 1000 with SUPG (`tests/fixtures/ufl/adr_supg_pe1000.ymf`) and
-`kovasznay_flow` (Taylor-Hood; equal-order SUPG/PSPG), evaluates the taus at a given geometry against the formulas
+`kovasznay_flow` (Taylor-Hood; equal-order SUPG/PSPG), and a Poisson problem with Dirichlet, Neumann and Robin conditions by
+tag (`tests/fixtures/ufl/poisson_mixed_bc.ymf`), evaluates the taus at a given geometry against the formulas
 above, and refuses each case of the last table. It runs under `fenics-ufl` 2024.2.0 and 2026.2.1. Solving them is not in CI;
 the dolfinx numbers against Proteus's `ADRProblem` on the same meshes (the five cases below, with their rates) are in
 the pull request that added this.
