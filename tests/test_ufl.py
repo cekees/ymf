@@ -1,0 +1,297 @@
+"""C53: a spec's ADR classification emitted as UFL forms (``ymf.symbolic.ufl``).
+
+Pure Python: ``fenics-ufl`` builds and differentiates the forms, and the taus are evaluated by substituting numbers for
+the geometry. Solving them (dolfinx) is outside CI; the numbers are in the pull request that added this.
+"""
+
+import copy
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("ufl")
+pytest.importorskip("sympy")
+pytest.importorskip("strictyaml")
+
+import ufl  # noqa: E402
+from ufl.algorithms import compute_form_data  # noqa: E402
+from ufl.algorithms.analysis import extract_coefficients, extract_constants  # noqa: E402
+
+from ymf.compose import load_composed  # noqa: E402
+from ymf.symbolic.ufl import CONSTANTS, UFLRefusal, finite_elements, forms  # noqa: E402
+
+HERE = Path(__file__).parent
+EXAMPLES = HERE.parent / "examples"
+PE1000 = HERE / "fixtures" / "ufl" / "adr_supg_pe1000.ymf"
+
+
+def load(path):
+    return load_composed(path)
+
+
+def example(name):
+    return load(EXAMPLES / (name + ".ymf"))
+
+
+def lowered(form):
+    """The form through UFL's own preprocessing (pullbacks, integral scaling): what a form compiler starts from."""
+    return compute_form_data(form, do_apply_function_pullbacks=True, do_apply_integral_scaling=True,
+                             do_apply_geometry_lowering=False)
+
+
+FIVE = [
+    ("poisson", EXAMPLES / "poisson.ymf", "P1_linear", False),
+    ("heat_equation", EXAMPLES / "heat_equation.ymf", "P1_backward_euler", True),
+    ("nonlinear_diffusion", EXAMPLES / "nonlinear_diffusion.ymf", "P1", False),
+    ("adr_supg_pe1000", PE1000, "P1_supg", False),
+    ("kovasznay_taylor_hood", EXAMPLES / "kovasznay_flow.ymf", "taylor_hood", False),
+    ("kovasznay_supg_pspg", EXAMPLES / "kovasznay_flow.ymf", "equal_order_p1", False),
+]
+
+
+@pytest.mark.parametrize("label,path,discretization,transient", FIVE, ids=[c[0] for c in FIVE])
+def test_the_forms_build_and_differentiate(label, path, discretization, transient):
+    f = forms(load(path), discretization)
+    assert [a.number() for a in f.F.arguments()] == [0]          # a residual: linear in the test function
+    assert sorted(a.number() for a in f.J.arguments()) == [0, 1]  # its Jacobian: test and trial
+    assert lowered(f.J).integral_data and lowered(f.F).integral_data
+    constants = extract_constants(f.F)
+    assert (f.dt in constants and f.u_n in extract_coefficients(f.F)) == transient
+    assert (f.time is not None) == transient
+    assert f.dirichlet, "every one of these has Dirichlet data"
+    assert all(d["tags"] is None and d["where"] is None for d in f.dirichlet)   # the whole boundary
+    assert all(isinstance(d["code"], str) for d in f.dirichlet)
+
+
+def test_dirichlet_data_of_a_vector_unknown_is_per_component_with_its_subspace_path():
+    f = forms(example("kovasznay_flow"), "taylor_hood")
+    assert [(d["component"], d["path"]) for d in f.dirichlet] == [("v_0", [0, 0]), ("v_1", [0, 1])]
+    assert f.unknowns == {"v": ["v_0", "v_1"], "p": ["p"]}
+    assert f.up_to_constant == ["p"]
+    assert [(e["unknown"], e["family"], e["order"]) for e in f.elements] == [("v", "CG", 2), ("p", "CG", 1)]
+    assert set(f.exact) == {"v_0", "v_1", "p"}
+
+
+def test_the_steady_form_has_no_mass_line_and_the_transient_one_does():
+    steady = forms(example("poisson"), "P1_linear")
+    assert f_constants(steady) == []
+    heat = forms(example("heat_equation"), "P1_backward_euler")
+    assert heat.dt in f_constants(heat) and heat.dt_value == 1.0 and heat.time == [0.0, 50.0]
+    # Kovasznay writes rho dv/dt and is solved steadily: that term is dropped, not emitted with a dt
+    kov = forms(example("kovasznay_flow"), "taylor_hood")
+    assert f_constants(kov) == []
+
+
+def f_constants(f):
+    return list(extract_constants(f.F))
+
+
+def test_the_galerkin_form_has_the_by_parts_boundary_term_of_the_advective_flux():
+    f = forms(load(PE1000), "P1_supg")
+    kinds = {i.integral_type() for i in f.F.integrals()}
+    assert kinds == {"cell", "exterior_facet"}
+    # no advection (poisson): no boundary integral at all
+    assert {i.integral_type() for i in forms(example("poisson"), "P1_linear").F.integrals()} == {"cell"}
+
+
+# --- the taus are the ones Proteus records ----------------------------------------------------------------------------
+
+
+def _tau(f, name, values):
+    K = ufl.JacobianInverse(f.mesh)
+    h = ufl.CellDiameter(f.mesh)
+    return float(ufl.replace(f.tau[name], {K: ufl.as_matrix(values["K"].tolist()), h: values["h"]}))
+
+
+GEOMETRY = {"K": np.array([[2.0, 0.3], [0.1, 4.0]]), "h": 0.17}
+
+
+def test_the_scalar_metric_tau_is_the_recorded_formula():
+    """tau = 1/sqrt(vGv + CI nu^2 G:G + 4 r'^2 + 4 m_t'^2 + 1e-8), CI = 36^2 (proteus.ADRProblem._supg_record)."""
+    f = forms(load(PE1000), "P1_supg")
+    G = GEOMETRY["K"].T @ GEOMETRY["K"]
+    b, nu = np.array([1.0, 0.5]), 1.0e-3
+    expected = 1.0 / np.sqrt(b @ G @ b + 36.0 ** 2 * nu ** 2 * np.sum(G * G) + 1e-8)
+    assert _tau(f, "tau", GEOMETRY) == pytest.approx(expected, rel=1e-12)
+    assert CONSTANTS["CI"] == 36.0 ** 2
+
+
+def test_the_scalar_element_size_tau():
+    f = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "element_size"})
+    h, b, nu = GEOMETRY["h"], np.array([1.0, 0.5]), 1.0e-3
+    expected = 1.0 / (2.0 * np.linalg.norm(b) / h + 4.0 * nu / h ** 2 + 1e-8)
+    assert _tau(f, "tau", GEOMETRY) == pytest.approx(expected, rel=1e-12)
+
+
+def _velocity_at(f, v):
+    """The ASGS taus with the iterate's velocity put in (steady, so the pressure does not enter them)."""
+    K = ufl.JacobianInverse(f.mesh)
+    h = ufl.CellDiameter(f.mesh)
+    swap = {K: ufl.as_matrix(GEOMETRY["K"].tolist()), h: GEOMETRY["h"], f.u: ufl.as_vector([v[0], v[1], 0.0])}
+    return {k: float(ufl.replace(t, swap)) for k, t in f.tau.items()}
+
+
+def test_the_velocity_pressure_metric_taus_are_the_recorded_formulas():
+    """tau_v = 1/sqrt(Ct A0^2 + a.Ga + 1e-12 + Cd nu^2 G:G), tau_p = 1/(eps trG tau_v), a = rho v, A0 = 0 (steady)."""
+    f = forms(example("kovasznay_flow"), "equal_order_p1")
+    v = np.array([0.3, -0.2])
+    rho, mu = 1.0, 0.025
+    G = GEOMETRY["K"].T @ GEOMETRY["K"]
+    tau_v = 1.0 / np.sqrt((rho * v) @ G @ (rho * v) + 1e-12 + CONSTANTS["Cd"] * mu ** 2 * np.sum(G * G))
+    got = _velocity_at(f, v)
+    assert got["tau_v"] == pytest.approx(tau_v, rel=1e-12)
+    assert got["tau_p"] == pytest.approx(1.0 / (np.trace(G) * tau_v), rel=1e-12)
+    assert (CONSTANTS["Ct"], CONSTANTS["Cd"], CONSTANTS["epsilon"]) == (4.0, 36.0, 1.0)
+
+
+def test_the_velocity_pressure_element_size_taus():
+    f = forms(example("kovasznay_flow"), "equal_order_p1", stabilization={"method": "ASGS", "tau": "element_size"})
+    v = np.array([0.3, -0.2])
+    h, rho, mu = GEOMETRY["h"], 1.0, 0.025
+    got = _velocity_at(f, v)
+    nrm = np.linalg.norm(v)
+    assert got["tau_v"] == pytest.approx(1.0 / (4.0 * mu / h ** 2 + 2.0 * rho * nrm / h), rel=1e-12)
+    assert got["tau_p"] == pytest.approx(4.0 * mu + 2.0 * rho * nrm * h, rel=1e-12)
+
+
+def test_the_taus_agree_with_proteus_where_it_is_installed():
+    """``metric_asgs_taus`` (the kernel's tau, vectorized) at the same point; skipped where proteus is not."""
+    metric = pytest.importorskip("proteus.SubgridError").metric_asgs_taus
+    f = forms(example("kovasznay_flow"), "equal_order_p1")
+    v = np.array([0.3, -0.2])
+    tau_v, tau_p, _ = metric(v[None, :], np.array([1.0]), np.array([0.0]), GEOMETRY["K"][None, :, :], np.array([0.025]))
+    got = _velocity_at(f, v)
+    assert got["tau_v"] == pytest.approx(float(tau_v[0]), rel=1e-12)
+    assert got["tau_p"] == pytest.approx(float(tau_p[0]), rel=1e-12)
+
+
+def test_lagged_takes_the_advective_velocity_of_tau_from_the_previous_level():
+    now = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "lagged": False})
+    lag = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "lagged": True})
+    # the advection here is linear, so v does not name u at all: the lag shows in the Navier-Stokes tau
+    assert now.u not in extract_coefficients(now.tau["tau"])
+    ns = forms(example("kovasznay_flow"), "equal_order_p1")
+    ns_lag = forms(example("kovasznay_flow"), "equal_order_p1",
+                   stabilization={"method": "ASGS", "tau": "metric", "lagged": True})
+    assert ns.u in extract_coefficients(ns.tau["tau_v"])
+    assert ns_lag.u not in extract_coefficients(ns_lag.tau["tau_v"])
+    assert ns_lag.u_n in extract_coefficients(ns_lag.tau["tau_v"])
+    assert lag.stabilization["lagged"] is True
+    lowered(ns_lag.J)
+
+
+def test_shock_capturing_adds_its_viscosity_and_still_differentiates():
+    block = {"method": "SUPG", "tau": "metric",
+             "shock_capturing": {"factor": 0.5, "beta": 1.5, "reference": 1.0, "lagged": False}}
+    f = forms(load(PE1000), "P1_supg", stabilization=block)
+    assert "nu_sc" in f.tau
+    lowered(f.J)
+    lagged = forms(load(PE1000), "P1_supg",
+                   stabilization=dict(block, shock_capturing={"factor": 0.5, "lagged": True}))
+    assert f.u_n not in extract_coefficients(f.F) and lagged.u_n in extract_coefficients(lagged.F)
+    classical = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "element_size",
+                                                              "shock_capturing": {"factor": 0.5}})
+    lowered(classical.J)
+
+
+def test_the_stabilization_is_read_from_the_spec():
+    assert forms(load(PE1000), "P1_supg").stabilization["method"] == "SUPG"
+    assert forms(example("kovasznay_flow"), "equal_order_p1").stabilization["method"] == "ASGS"   # prose SUPG/PSPG
+    assert forms(example("kovasznay_flow"), "taylor_hood").stabilization["method"] == "none"
+    galerkin = forms(load(PE1000), "P1_supg", stabilization="none")
+    assert galerkin.tau == {} and galerkin.F is galerkin.F_galerkin
+
+
+def test_the_boundary_conditions_robin_and_neumann_become_boundary_integrals():
+    doc = example("poisson")
+    doc["model"]["strong_form"]["boundary_conditions"] = [
+        {"region": "all_boundaries", "variable": "u", "type": "robin", "alpha": "1.0", "beta": "1.0", "value": 0.0}]
+    f = forms(doc, "P1_linear")
+    assert {i.integral_type() for i in f.F.integrals()} == {"cell", "exterior_facet"}
+    assert f.dirichlet == []
+    doc["model"]["strong_form"]["boundary_conditions"][0].update(type="neumann")
+    doc["model"]["strong_form"]["boundary_conditions"][0].pop("alpha")
+    doc["model"]["strong_form"]["boundary_conditions"][0].pop("beta")
+    assert {i.integral_type() for i in forms(doc, "P1_linear").F.integrals()} == {"cell", "exterior_facet"}
+
+
+# --- what UFL cannot say is refused by name ---------------------------------------------------------------------------
+
+
+def _with(doc, name, **changes):
+    doc = copy.deepcopy(doc)
+    entry = next(e for e in doc["solution_paths"]["discretizations"] if e["name"] == name)
+    entry.update(changes)
+    return doc
+
+
+@pytest.mark.parametrize("method,word", [
+    ("entropy_viscosity", "entropy viscosity"),
+    ("graph_viscosity_smoothness", "graph viscosity"),
+    ("graph_viscosity_entropy_residual", "graph viscosity"),
+])
+def test_algebraic_methods_are_refused_by_name(method, word):
+    with pytest.raises(UFLRefusal, match=word):
+        forms(load(PE1000), "P1_supg", stabilization={"method": method})
+    with pytest.raises(UFLRefusal, match=word):
+        forms(_with(load(PE1000), "P1_supg", stabilization={"method": method}), "P1_supg")
+
+
+def test_fct_is_refused():
+    doc = _with(load(PE1000), "P1_supg", scheme="graph_viscosity_convex_limiting")
+    with pytest.raises(UFLRefusal, match="FCT"):
+        forms(doc, "P1_supg")
+
+
+def test_exact_cut_cells_are_refused():
+    doc = _with(load(PE1000), "P1_supg", regularize={"heaviside": {"by": "exact_cut_cells"}})
+    with pytest.raises(UFLRefusal, match="exact_cut_cells"):
+        forms(doc, "P1_supg")
+
+
+def test_a_split_discretization_is_refused():
+    doc = _with(load(PE1000), "P1_supg", subproblems=[{"name": "a"}, {"name": "b"}])
+    with pytest.raises(UFLRefusal, match="split.*sub-problems"):
+        forms(doc, "P1_supg")
+
+
+def test_a_handwritten_mprans_kernel_is_refused():
+    doc = _with(load(PE1000), "P1_supg", proteus_modules={"physics": "proteus.mprans.RANS2P", "numerics": "proteus.mprans.RANS2P"})
+    with pytest.raises(UFLRefusal, match="mprans"):
+        forms(doc, "P1_supg")
+
+
+def test_a_weakly_imposed_dirichlet_condition_is_refused():
+    doc = example("poisson")
+    doc["model"]["strong_form"]["boundary_conditions"][0]["imposed"] = "weak"
+    with pytest.raises(UFLRefusal, match="Nitsche"):
+        forms(doc, "P1_linear")
+
+
+def test_a_time_stepper_that_is_not_backward_euler_is_refused():
+    doc = _with(example("heat_equation"), "P1_backward_euler",
+                discretization={"time_integration": "ssp_rk3", "dt": 1.0})
+    with pytest.raises(UFLRefusal, match="ssp_rk3"):
+        forms(doc, "P1_backward_euler")
+
+
+def test_supg_on_a_velocity_pressure_system_and_other_wiring_refusals():
+    with pytest.raises(UFLRefusal, match="ASGS"):
+        forms(example("kovasznay_flow"), "equal_order_p1", stabilization="SUPG")
+    with pytest.raises(UFLRefusal, match="no diffusion|diffusion term"):
+        doc = copy.deepcopy(load(PE1000))
+        doc["model"]["strong_form"]["equations"] = ["∇·(b u) = f  in Ω"]
+        forms(doc, "P1_supg")
+    with pytest.raises(UFLRefusal, match="shock_capturing"):
+        forms(example("kovasznay_flow"), "equal_order_p1",
+              stabilization={"method": "ASGS", "shock_capturing": {"factor": 0.5}})
+
+
+def test_a_discretization_without_an_element_says_so():
+    doc = copy.deepcopy(example("poisson"))
+    doc["solution_paths"]["discretizations"][0].pop("finite_element")
+    with pytest.raises(UFLRefusal, match="finite_element"):
+        forms(doc, "P1_linear")
+    with pytest.raises(UFLRefusal, match="no discretization named"):
+        finite_elements(example("poisson"), "nope")
