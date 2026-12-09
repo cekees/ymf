@@ -449,14 +449,15 @@ class UFLForms:
 
 
 def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=None, space=None, u=None, u_n=None,
-          w=None, ds=None, dx=None, stabilization: Any = None) -> UFLForms:
+          w=None, ds=None, dx=None, t=None, t_n=None, dt=None, stabilization: Any = None) -> UFLForms:
     """The UFL residual and Jacobian of a composed spec's ADR system, in the named discretization's element.
 
     ``discretization`` names an entry of ``solution_paths.discretizations`` (the first if None). Without ``domain``
     (a ``ufl.Mesh``, dolfinx's ``mesh.ufl_domain()``) a simplex mesh of the spec's dimension is made, and the
     elements are basix's if basix is importable and a minimal pure-UFL Lagrange element otherwise; ``space`` (a
     ``ufl.FunctionSpace`` on the (mixed) element), ``u``, ``u_n`` and ``w`` take what a solver already has (dolfinx
-    ``Function`` s); ``ds`` and ``dx`` are the measures (``ds`` with the facet tags as ``subdomain_data``).
+    ``Function`` s); ``ds`` and ``dx`` are the measures (``ds`` with the facet tags as ``subdomain_data``); ``t``, ``t_n`` and ``dt``
+    take the time level, the previous one and the step as the solver's own constants (dolfinx ``Constant`` s).
     ``stabilization`` overrides the spec's (a method word or a block).
     """
     from ymf.conditions import expand
@@ -497,9 +498,9 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     w = w if w is not None else ufl.TestFunction(space)
     dx = dx if dx is not None else ufl.Measure("dx", domain=domain)
     ds = ds if ds is not None else ufl.Measure("ds", domain=domain)
-    t = ufl.Constant(domain)
-    t_n = ufl.Constant(domain)
-    dt = ufl.Constant(domain)
+    t = t if t is not None else ufl.Constant(domain)
+    t_n = t_n if t_n is not None else ufl.Constant(domain)
+    dt = dt if dt is not None else ufl.Constant(domain)
     x = ufl.SpatialCoordinate(domain)
 
     names = list(ranks)

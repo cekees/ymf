@@ -7,6 +7,15 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-09: a spec as UFL forms (C53 round 1).** `ymf.symbolic.ufl.forms(doc, discretization)` writes the ADR
+  classification as a UFL residual `F(u; w)` and `J = derivative(F, u)` (extra `ymf[ufl]` = `fenics-ufl`, pure Python):
+  Galerkin (backward Euler, steady without a time interval, Dirichlet as data, Neumann and Robin as boundary
+  integrals), and the stabilization the spec states: SUPG for a scalar equation, ASGS (SUPG/PSPG) for velocity-pressure,
+  with Proteus's metric or element-size tau, `lagged`, and residual shock capturing (scalar). Entropy viscosity, FCT,
+  graph viscosity, `exact_cut_cells`, split sub-problems, `mprans` kernels and weak (Nitsche) Dirichlet are refused by
+  name. dolfinx on the same meshes agrees with Proteus's `ADRProblem` to 4 digits for Galerkin and scalar SUPG and
+  differs by 1-3% (velocity) and 3-15% (pressure) for equal-order SUPG/PSPG, with the same rates (docs/ufl.md,
+  `tests/test_ufl.py`).
 - **2026-12-08: two words a kernel generator constructed by hand (C19 row E).** (1) `lags: {θ: {via: driver, at:
   current_step}}`: a coefficient of the model the solver supplies at each point (Proteus's `q_porosity`) in place of its
   formula; the split reads it as a known field. (2) `regularize: {sign: {by: exact_cut_cells}}` (and `heaviside`): the
