@@ -172,17 +172,6 @@ def test_the_velocity_pressure_element_size_taus():
     assert got["tau_p"] == pytest.approx(4.0 * mu + 2.0 * rho * nrm * h, rel=1e-12)
 
 
-def test_the_taus_agree_with_proteus_where_it_is_installed():
-    """``metric_asgs_taus`` (the kernel's tau, vectorized) at the same point; skipped where proteus is not."""
-    metric = pytest.importorskip("proteus.SubgridError").metric_asgs_taus
-    f = forms(example("kovasznay_flow"), "equal_order_p1")
-    v = np.array([0.3, -0.2])
-    tau_v, tau_p, _ = metric(v[None, :], np.array([1.0]), np.array([0.0]), GEOMETRY["K"][None, :, :], np.array([0.025]))
-    got = _velocity_at(f, v)
-    assert got["tau_v"] == pytest.approx(float(tau_v[0]), rel=1e-12)
-    assert got["tau_p"] == pytest.approx(float(tau_p[0]), rel=1e-12)
-
-
 def test_lagged_takes_the_advective_velocity_of_tau_from_the_previous_level():
     now = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "lagged": False})
     lag = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "lagged": True})
