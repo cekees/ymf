@@ -981,7 +981,7 @@ checked on load, so that a second solver reads the same ones:
 | `stabilization.method` | `ASGS`, `SUPG`, `residual_shock_capturing`, `entropy_viscosity`, `graph_viscosity_smoothness`, `graph_viscosity_entropy_residual`, `none` |
 | `discretization.scheme` and its options | `graph_viscosity_convex_limiting`: `entropy_viscosity_coefficient`, `lumped_mass`, `bounds_relaxation` (and `time_integration`, `outputs`, `dt` for every scheme) |
 | `step_control.type` | `min_cfl`, `fixed` |
-| `regularize.*.by` | `smoothed_heaviside`, `smoothed_sign`, `wet_dry_cutoff` |
+| `regularize.*.by` | `smoothed_heaviside`, `smoothed_sign`, `wet_dry_cutoff`, `exact_cut_cells` |
 | `binds.*.meaning` | `element_size`, `dry_depth` |
 | `writes_back` | `replace`, `add`, `mass_quadrature` |
 | `linear_solver` | `direct`, `iterative`; `superlu`, `mumps`, `umfpack`, `petsc` |
@@ -1040,9 +1040,24 @@ sub-problems (a sub-problem's block replaces the entry's whole):
 stabilization:
   method: SUPG                    # or a bare word: stabilization: SUPG
   tau: metric                     # metric (G, proteus useMetrics 1) | element_size (h, useMetrics 0)
-  lagged: false                   # the subgrid error taken from the previous step
+  lagged: false                   # tau's advective velocity from the previous time level (true) or the current iterate (false)
   shock_capturing: {factor: 0.5, beta: 1.5, reference: 1.0, lagged: true}    # or: none
 ```
+
+**What `lagged` means** (decided 2026-12-06). For SUPG and ASGS, `lagged: true` says the advective velocity in the
+stabilization parameter tau is the previous time level's: tau is frozen within the step's nonlinear iterations. The
+strong residual R, the adjoint terms in the test function (`v·∇w`, `∇·(A∇w)`, `r' w`, the pressure and divergence terms
+of ASGS) and every other argument of tau (the mass term, the diffusion, the reaction) keep the current iterate;
+`lagged: false` takes tau's velocity from the current iterate too. A solver that implements less or more than that
+states it in the weak form it records (`weak_forms.<name>.stabilization.symbols`) or refuses the word. Among proteus's
+kernels: RDLS's `lag_subgridError = 1` is exactly this meaning (tau's dH from the previous accepted step, `dH_sge` copied
+by `updateSubgridErrorHistory` once per step, the residual and adjoint current), but the RDLS model's SubgridError
+pins `lag=False` (RDLS.py:20-31), so the dispatch refuses `lagged: true` for it; VOF and NCLS have no subgrid lag at all
+(also refused); RANS2P's `SubgridError(lag=True)` lags the velocity of tau_v and of its adjoint terms (more than the word
+says) and delays the lag by one step (the first step is unlagged); the hand-written ADR class
+(`AdvectionDiffusionReaction_ASGS(lag=True)`, `tau_last`) freezes the whole of tau, the mass term included, and the
+residual's coefficients, which is not this meaning and is not what `lagged: true` selects. `shock_capturing.lagged` is a different statement: the viscosity is
+taken from the previous step (true) or the current iterate (false).
 
 SUPG and ASGS read `tau`, `lagged`, `shock_capturing`; `residual_shock_capturing` reads `tau` and `shock_capturing`;
 the entropy and graph viscosities read none (their parameters are the scheme's options). `beta` is in [1, 2],
@@ -1084,6 +1099,24 @@ face term (the engine's Strong, WeakDirichlet and Flux). An alias gives its kind
 **Porosity** is a coefficient with `role: porosity`; `dambreak_porous.ymf` states it in the two-phase model's
 continuity, momentum, VOF and MCorr equations. A sub-problem's record lists the roles of the coefficients it uses
 (`coefficient_roles`), so a generator finds the porosity by its role.
+
+**A coefficient the solver supplies at each point.** A sub-problem's `lags` may read a coefficient of the model `via: driver`:
+`lags: {θ: {via: driver, at: current_step}}`. The coefficient is then a scalar field the solver fills at every quadrature
+point (and face point) of the sub-problem, in place of its `formula` or `value`: the porosity the flow model of a Proteus run
+keeps in `q_porosity`, which no expression of `x` states. `split_problem` reads it as a known field (`reads: {θ: {at, via:
+driver, components: [θ]}}`), so `∂(θ χh)/∂t + ∇·(θ v χh) = 0` has `m = χh*θ`, `df = (v_0*θ, v_1*θ)` with no derivative
+in `θ`. Checked on load: the name is a coefficient of the model; no `of` or `carried_by`; a coefficient that follows an
+unknown (`depends_on`) is a function of the state and is refused. A sub-problem that does not say it keeps the coefficient's
+formula (the NCLS equation carries no porosity at all).
+
+**An exact cut-cell sign.** `regularize: {sign: {by: exact_cut_cells}}` (or `heaviside`; the entry's and a sub-problem's,
+as the smoothed words) states Proteus's `useExact` redistancing and mass correction: `heaviside(a)` and `sign(a)` of a field
+`a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the
+element's nodal values of `a`) and are the sharp `±1` on the others; there is no width (one may be written and is not
+read). `a` is no pointwise function, so the solver supplies the integral as a field `H_a` the split reads `via: driver`
+(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument must be a
+field the sub-problem reads, not an unknown (a derivative of the element's fit in `u` is not what the weak form
+differentiates): MCorr's own `useExact`, the exact Heaviside of `φ + φc`, is not stated by it.
 
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure
@@ -1458,7 +1491,7 @@ and the block adds what the method puts into the bilinear form: `tau_formulas` (
 (the numbers they are written with), `symbols` (what each symbol means) and `terms` (each stabilization term, named,
 as written in `bilinear`). A weak form without the block is valid as before; a runner that solves the problem derives
 the block itself and records the weak form it solved with every output (`transformations.discrete_to_weak`). A runner's
-archive is not `ymf_state: closed` while an output made from an ADR form records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
+archive is not `ymf_state: closed` while an output made from an ADR form or a split discretization's dispatch records none (`closure.write(..., weak_forms=True)`, `reached(doc, weak_forms=True)`; a loader does not ask, nor does a writer that
 does not record it, so an archive from before the record loads in the state it declares).
 
 `vvuq` takes `verification` and `validation`, each with any content; the

@@ -64,10 +64,34 @@ def wet_dry_inverse(h, eps):
 #: is the reciprocal of the unknown its rule names (``of``), not a function
 #: of the notation: every negative power ``h^(-k)`` is read as ``(1/h)_ε^k``
 REGULARIZATIONS = {
-    "heaviside": {"smoothed_heaviside": smoothed_heaviside},
-    "sign": {"smoothed_sign": smoothed_sign},
+    "heaviside": {"smoothed_heaviside": smoothed_heaviside, "exact_cut_cells": None},
+    "sign": {"smoothed_sign": smoothed_sign, "exact_cut_cells": None},
     "inverse": {"wet_dry_cutoff": wet_dry_inverse},
 }
+
+#: the regularization that is not a function of the point: ``heaviside(a)`` and ``sign(a)`` of a field ``a`` the
+#: sub-problem reads are integrated exactly over each cut element by the solver (equivalent polynomials), and
+#: handed back as a per-point field ``H_a`` (``sign`` = ``2 H_a - 1``), read ``via: driver``
+CUT_CELLS = "exact_cut_cells"
+
+
+def _cut_cell_function(function, dim, known, found, where):
+    """The ``heaviside`` or ``sign`` of ``exact_cut_cells``: a known field ``a`` becomes the field ``H_a`` (recorded in
+    ``found``, ``{H_a: a}``); anything else (an unknown, an expression: no per-element fit of it exists before the solve)
+    is refused."""
+    from sympy.core.function import AppliedUndef
+    args = tuple(sympy.symbols("x y z", real=True)[:dim]) + (sympy.Symbol("t", real=True),)
+
+    def apply(a, *rest):
+        if not (isinstance(a, AppliedUndef) and a.func.__name__ in known):
+            raise SymbolicError(
+                "%s: %s is regularized by exact_cut_cells, whose argument must be a field the sub-problem reads "
+                "(its nodal values are the cut elements' data), not %s" % (where, function, a))
+        name = "H_" + a.func.__name__
+        found[name] = a.func.__name__
+        H = sympy.Function(name, real=True)(*args)
+        return H if function == "heaviside" else 2 * H - 1
+    return apply
 
 
 def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
@@ -168,6 +192,7 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         fields: Dict[str, int] = {}
         preset: Dict[str, Any] = {}
         reads: Dict[str, Any] = {}
+        driven: set = set()
         for name, lag in (sub.get("lags") or {}).items():
             lag = lag if isinstance(lag, dict) else {"at": lag}
             target = lag.get("of", name)
@@ -176,7 +201,18 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
                 read["via"] = lag["via"]
             if "of" in lag:
                 read["of"] = lag["of"]
-            if target in ranks or target in introduced:
+            if lag.get("via") == "driver":
+                # a coefficient the solver supplies as a per-point field (porosity from the flow model's own array):
+                # read as a scalar known field in place of its formula
+                if target not in spec or lag.get("of") is not None:
+                    raise SymbolicError("%s: lags.%s via driver: only a coefficient of the model is supplied by the "
+                                        "driver, by its own name" % (where, name))
+                if isinstance(spec[target], dict) and spec[target].get("depends_on"):
+                    raise SymbolicError("%s: lags.%s via driver: a coefficient that follows an unknown is a function "
+                                        "of the state, not a field the driver supplies" % (where, name))
+                fields[name] = 0
+                driven.add(name)
+            elif target in ranks or target in introduced:
                 fields[name] = ranks.get(target, 0)
             elif target in spec and target in approximates:
                 carrier = approximates[target]
@@ -192,7 +228,7 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         for name, read in reads.items():
             field = read.get("carried_by", name)
             if field in known:
-                if "carried_by" in read:
+                if "carried_by" in read or name in driven:
                     preset[name] = known[field]
                 read["components"] = ([field] if fields[field] == 0 else
                                       ["%s_%d" % (field, i) for i in range(dim)])
@@ -205,8 +241,10 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
             continue
 
         smooth = _regularizations(entry, sub, bound, dim, where)
-        functions = {fn: (lambda a, *rest, s=smoother, w=width: s(a, w))
-                     for fn, (_, width, smoother, _) in smooth.items() if fn != "inverse"}
+        cut_fields: Dict[str, str] = {}
+        functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where) if by == CUT_CELLS else
+                          (lambda a, *rest, s=smoother, w=width: s(a, w)))
+                     for fn, (by, width, smoother, _) in smooth.items() if fn != "inverse"}
         post = _inverse_cutoff(smooth, own, where)
         supplied = [s for s in bound.values() if isinstance(s, sympy.Symbol)]
         coefficients = _coefficients(spec, dim, strict=False, unknowns=own,
@@ -243,6 +281,8 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         record["unknowns"] = {name: ([name] if rank == 0 else
                                      ["%s_%d" % (name, i) for i in range(dim)])
                               for name, rank in own.items()}
+        for name, of in cut_fields.items():
+            reads[name] = {"at": "current_step", "via": "driver", "of": of, "components": [name]}
         record["reads"] = reads
         # what the coefficients this sub-problem uses mean (density, porosity, ...): a generator finds the porosity by
         # its role, whatever the model calls it
@@ -251,7 +291,7 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         if roles:
             record["coefficient_roles"] = roles
         named = _state_coefficient_data(
-            {k: v for k, v in values.items() if k in spec and k in used}, space)
+            {k: v for k, v in values.items() if k in spec and k in used and k not in driven}, space)
         if named:
             # by name too: each one inline over the state, and the
             # sub-problem's ADR form over those names (problem._named_form)
@@ -274,7 +314,8 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
             record["initial"] = _initial(sub, own, ranks, values, functions, dim, where)
         if sharp:
             record["regularized"] = {
-                fn: dict({"by": by, "width": to_code(width)}, **({"of": of} if of else {}))
+                fn: dict({"by": by}, **({"width": to_code(width)} if width is not None else {}),
+                         **({"of": of} if of else {}))
                 for fn, (by, width, _, of) in smooth.items() if fn in sharp}
         if sub.get("enforces"):
             try:
@@ -535,9 +576,9 @@ def _regularizations(entry, sub, bound, dim, where):
         if rule["by"] not in smoothers:
             raise SymbolicError("%s: %s is regularized by %r, which ymf does not know (have: %s)"
                                 % (where, function, rule["by"], ", ".join(smoothers) or "none"))
-        if rule.get("width") is None:
+        if rule.get("width") is None and rule["by"] != CUT_CELLS:
             raise SymbolicError("%s: regularizing %s needs a width" % (where, function))
-        width = parse_expression(rule["width"], Space(dim, {}, bound))
+        width = (parse_expression(rule["width"], Space(dim, {}, bound)) if rule.get("width") is not None else None)
         out[function] = (rule["by"], width, smoothers[rule["by"]], rule.get("of"))
     return out
 

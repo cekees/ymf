@@ -7,6 +7,21 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-08: two words a kernel generator constructed by hand (C19 row E).** (1) `lags: {θ: {via: driver, at:
+  current_step}}`: a coefficient of the model the solver supplies at each point (Proteus's `q_porosity`) in place of its
+  formula; the split reads it as a known field. (2) `regularize: {sign: {by: exact_cut_cells}}` (and `heaviside`): the
+  cut-cell sign of Proteus's `useExact`, a field `H_a` per point the solver supplies (`via: driver`), `sign` = `2 H_a - 1`;
+  width optional and unread; an unknown as argument refused. Both are new keys/words, no existing spec changes
+  (`tests/test_driver_fields.py`). The C19 generator's `make_inputs.py` wrote both by editing the split's JSON.
+- **2026-12-06: a split discretization's output owes its weak form; the meaning of `lagged` (C51 round 2).**
+  `ymf.state.owes_weak_form` exempted an output with no `adr_to_discrete` (a split discretization's
+  `transformations.dispatch`); proteus's dispatcher now records the weak form it solves per sub-problem
+  (`discrete_to_weak.weak_forms`), so such an output owes one too, and `reached(doc, weak_forms=True)` keeps an archive
+  at `discretized` while one lacks it. The loader's check still does not ask: an old archive that declares `closed`
+  still loads. No schema change. `stabilization.lagged` has a stated meaning (problem-specification.md, Stabilization):
+  the advective velocity in tau is the previous time level's; the residual, the adjoint terms and the other arguments of
+  tau keep the current iterate. Before it read "the subgrid error taken from the previous step", which names a proteus
+  class's lag that freezes more than that.
 - **2026-12-04: a gauge's time window.** A point, line or line-integral gauge carries `active_time: [t0, t1]` (a deck's
   `activeTime=(t0, t1)`): it samples only in that window, and none means the whole run. Checked on load: two numbers, t0
   less than t1; a boundary-integral gauge takes none (Proteus's force history files have no window). Before this a spec

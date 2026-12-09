@@ -272,7 +272,7 @@ TAU_FORMS: Dict[str, str] = {
 #: the keys of a ``stabilization`` block beside ``method`` (ymf.stabilization says which method reads which)
 STABILIZATION_KEYS: Dict[str, str] = {
     "tau": "the length scale, a TAU_FORMS word",
-    "lagged": "the subgrid (tau) error is taken from the previous step (proteus SubgridError lag)",
+    "lagged": "tau's advective velocity is the previous time level's (true) or the current iterate's (false)",
     "shock_capturing": "the residual-based shock-capturing viscosity: a block of SHOCK_CAPTURING_KEYS, or none",
 }
 
@@ -322,6 +322,9 @@ STEP_CONTROL: Dict[str, str] = {
 REGULARIZATIONS: Dict[str, str] = {
     "smoothed_heaviside": "H_ε(φ) = (1 + φ/ε + sin(πφ/ε)/π)/2 on |φ| ≤ ε",
     "smoothed_sign": "2 H_ε − 1",
+    "exact_cut_cells": "the sharp function of a field the sub-problem reads, integrated exactly over each element the "
+                       "field's zero set cuts (equivalent polynomials) and the sharp ±1 elsewhere; no width. The solver "
+                       "supplies it as a per-point field H_<field> (`sign` = 2 H − 1)",
     "wet_dry_cutoff": "1/h -> 2h/(h² + max(h, hε)²)",
 }
 
