@@ -324,7 +324,9 @@ dash, as strings (`{ksp_type: cg, pc_type: gamg, ksp_rtol: "1e-10"}`; an
 option that takes no value is given `""`), for a `linear_solver` of
 `petsc` or `mumps`. Proteus honours `linear_solver`: `superlu` is its own
 serial LU, `mumps` a direct solve through PETSc, and `petsc` a PETSc
-Krylov solve set by `petsc_options` (PETSc's defaults without them);
+Krylov solve set by `petsc_options` (PETSc's defaults without them, except for a SUPG/PSPG
+velocity-pressure system, where Proteus defaults to GMRES(200) with ILU(2): PETSc's GMRES(30) with ILU(0) stalls on the
+equal-order matrix from 256 cells a side up);
 `umfpack` is refused, as it has no Proteus solver. Omitted, Proteus picks
 its serial LU, or MUMPS when the operator has a null space.
 `direct` and `iterative` say what is asked of the linear solve rather than
