@@ -1,0 +1,59 @@
+# Poisson on the unit square with all three kinds of condition, by boundary tag: -Δu = f, exact u = 1 + x + x² y.
+# Dirichlet on bottom and left, Neumann on the right (outward diffusive flux q.n = -du/dx = -(1 + 2 x y) at x = 1) and
+# Robin on the top (3 u + 2 q.n = g, q.n = -du/dy = -x² at y = 1). Used by tests/test_ufl.py and the C53 dolfinx check
+# that the signs of the boundary terms are right.
+model:
+  name: "Poisson, Dirichlet + Neumann + Robin"
+  physical_model:
+    provenance: human_specified
+    processes: [heat_conduction]
+    assumptions: [steady]
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "Poisson"
+    equations:
+      - "-Δu = f  in Ω"
+    domain:
+      kind: piecewise_linear
+      dimension: 2
+      vertices: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+      segments: [[0, 1], [1, 2], [2, 3], [3, 0]]
+      segment_flags: [1, 2, 3, 4]
+      boundary_tags: {bottom: 1, right: 2, top: 3, left: 4}
+    boundary_regions:
+      - {name: fixed, tags: [bottom, left]}
+      - {name: outflow, tags: [right]}
+      - {name: cooling, tags: [top]}
+    boundary_conditions:
+      - {region: fixed, variable: u, type: dirichlet, formula: "1 + x + x² y"}
+      - {region: outflow, variable: u, type: neumann, formula: "-(1 + 2 x y)"}
+      - {region: cooling, variable: u, type: robin, alpha: "3", beta: "2", formula: "3 (1 + x + x² y) - 2 x²"}
+    coefficients:
+      f: {formula: "-2 y"}
+  weak_forms:
+    - label: galerkin
+      provenance: human_specified
+      derivation: "multiply by w in H1, integrate by parts; the Neumann and Robin data supply the boundary flux"
+      solution_spaces: {trial: H1, test: H1}
+      bilinear: "a(u, w) = ∫Ω ∇u·∇w dx"
+      linear: "l(w) = ∫Ω f w dx + boundary terms"
+      stabilization_method: "none"
+solution_paths:
+  analytical:
+    - name: manufactured
+      provenance: human_specified
+      method: manufactured
+      solution:
+        formula: "u = 1 + x + x² y"
+  discretizations:
+    - name: P2
+      provenance: human_specified
+      finite_element: {fields: {family: CG, order: 2}}
+      mesh: {h: [0.25, 0.125, 0.0625]}
+      solver: {type: linear, linear_solver: superlu, tolerance: 1.0e-12}
+    - name: P1
+      provenance: human_specified
+      finite_element: {fields: {family: CG, order: 1}}
+      mesh: {h: [0.25, 0.125, 0.0625]}
+      solver: {type: linear, linear_solver: superlu, tolerance: 1.0e-12}

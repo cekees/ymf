@@ -58,6 +58,9 @@ units = ["pint>=0.23"]
 # ymf.symbolic: machine-readable equations -> advection-diffusion-reaction
 # forms for solvers. Its output is plain data, so solvers need none of this.
 symbolic = ["sympy>=1.12", "strictyaml>=1.7"]
+# ymf.symbolic.ufl: a spec's ADR classification as UFL forms (FEniCS/Firedrake's form language), a second solver of the
+# same spec. fenics-ufl is pure Python; sympy and strictyaml are what reading the spec needs (the symbolic extra).
+ufl = ["fenics-ufl>=2024.2", "sympy>=1.12", "strictyaml>=1.7"]
 # Everything the validating front-end needs. sympy is here because a
 # coefficient may be written as an expression, and a front-end that cannot
 # evaluate one would report different numbers from the solver reading the
@@ -77,6 +80,7 @@ test = [
     "numpy",
     "h5py",
     "sympy>=1.12",
+    "fenics-ufl>=2024.2",
 ]
 dev = [
     "pytest>=7.0",
@@ -86,6 +90,7 @@ dev = [
     "numpy",
     "h5py",
     "sympy>=1.12",
+    "fenics-ufl>=2024.2",
 ]
 
 [tool.setuptools.packages.find]

@@ -1,0 +1,59 @@
+# Steady advection-diffusion at a global Peclet number of 1000 with SUPG, a manufactured solution:
+#   div(b u) - div(eps grad u) = f on the unit square, b = (1, 0.5), eps = 1e-3, u = sin(pi x) sin(pi y)
+# (the element Peclet number |b| h / (2 eps) is above 1 on every mesh of the study, so Galerkin oscillates and SUPG
+# does not). Used by tests/test_ufl.py and the dolfinx-vs-proteus numbers of C53.
+model:
+  name: "Advection-diffusion, Peclet 1000, SUPG"
+  physical_model:
+    provenance: human_specified
+    processes: [advection_diffusion]
+    assumptions: [steady, constant_properties]
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "steady advection-diffusion"
+    equations:
+      - "∇·(b u) - ∇·(ε ∇u) = f  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    boundary_conditions:
+      - {region: all_boundaries, variable: u, type: dirichlet, value: 0.0}
+    coefficients:
+      ε: 1.0e-3
+      b: {formula: "(1.0, 0.5)"}
+      f: {formula: "2π² ε sin(πx) sin(πy) + π (cos(πx) sin(πy) + 0.5 sin(πx) cos(πy))"}
+  weak_forms:
+    - label: supg
+      provenance: human_specified
+      derivation: "multiply by w in H1_0, integrate the flux by parts, add the residual-based SUPG terms"
+      solution_spaces: {trial: H1, test: H1_0}
+      bilinear: "a(u, w) = ∫Ω (b u - ε ∇u)·∇w dx + Σ_K ∫K τ R (b·∇w + ∇·(ε ∇w)) dx"
+      linear: "l(w) = ∫Ω f w dx"
+      stabilization_method: "SUPG"
+      stabilization:
+        method: SUPG
+        tau: metric
+        lagged: false
+        terms:
+          supg: "+ Σ_K ∫K τ R (v·∇w + ∇·(A∇w) - r' w) dx"
+solution_paths:
+  analytical:
+    - name: manufactured
+      provenance: human_specified
+      method: manufactured
+      solution:
+        formula: "u = sin(πx) sin(πy)"
+  discretizations:
+    - name: P1_supg
+      provenance: human_specified
+      from_weak_form: supg
+      finite_element: {fields: {family: CG, order: 1}}
+      mesh: {cells: [16, 32, 64]}
+      solver: {type: nonlinear, nonlinear_solver: newton, linear_solver: superlu, tolerance: 1.0e-10}
+    - name: P2_supg
+      provenance: human_specified
+      from_weak_form: supg
+      finite_element: {fields: {family: CG, order: 2}}
+      mesh: {cells: [16, 32, 64]}
+      solver: {type: nonlinear, nonlinear_solver: newton, linear_solver: superlu, tolerance: 1.0e-10}

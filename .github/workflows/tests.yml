@@ -99,6 +99,7 @@ jobs:
           - {extra: spec, modules: "ymf.schema, ymf.compose, ymf.generated"}
           - {extra: units, modules: "ymf.units"}
           - {extra: symbolic, modules: "ymf.symbolic, ymf.schema"}
+          - {extra: ufl, modules: "ymf.symbolic.ufl"}
     name: linux-64 / py3.12 / ymf[${{ matrix.extra }}] alone
     steps:
       - uses: actions/checkout@v4
