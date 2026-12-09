@@ -7,13 +7,13 @@ the geometry. Solving them (dolfinx) is outside CI; the numbers are in the pull 
 import copy
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 pytest.importorskip("ufl")
 pytest.importorskip("sympy")
 pytest.importorskip("strictyaml")
 
+import numpy as np  # noqa: E402
 import ufl  # noqa: E402
 from ufl.algorithms import compute_form_data  # noqa: E402
 from ufl.algorithms.analysis import extract_coefficients, extract_constants  # noqa: E402
