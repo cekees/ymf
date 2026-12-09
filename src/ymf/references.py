@@ -256,7 +256,17 @@ def _check_split(doc: Dict[str, Any], entry: Dict[str, Any]) -> None:
             else:
                 _check(field, sorted(readable), "%s.lags" % (here,),
                        "model unknown, coefficient or introduced unknown")
-            if isinstance(lag, dict) and "via" in lag:
+            if isinstance(lag, dict) and lag.get("via") == "driver":
+                # a coefficient the solver supplies as a per-point field (porosity); not another sub-problem's field
+                if field not in coefficients:
+                    raise YmfReferenceError(
+                        "%s.lags.%s: via driver names a coefficient of the model, which the solver supplies at each "
+                        "point in place of its formula; %s is not one (its coefficients are %s)"
+                        % (here, field, field, ", ".join(coefficients) or "none"))
+                if copy_of is not None or lag.get("carried_by") is not None:
+                    raise YmfReferenceError(
+                        "%s.lags.%s: via driver takes no of or carried_by" % (here, field))
+            elif isinstance(lag, dict) and "via" in lag:
                 _check(lag["via"], names, "%s.lags.%s.via" % (here, field), "sub-problem")
             if isinstance(lag, dict) and lag.get("carried_by") is not None:
                 from ymf.explicit import carriers
