@@ -1,0 +1,97 @@
+# UFL from a spec (`ymf.symbolic.ufl`)
+
+A spec's strong form is already sorted into advection-diffusion-reaction slots (`m`, `f`, `a`/`phi`, `r`, `H`,
+`ymf.symbolic.adr`) for Proteus. `ymf.symbolic.ufl.forms` writes the same classification as
+[UFL](https://github.com/FEniCS/ufl), the form language of FEniCS (dolfinx) and Firedrake: a second solver of the same
+spec, to check Proteus's numbers against, and a route to generated kernels (TSFC, FFCx).
+
+```
+pip install 'ymf[ufl]'        # fenics-ufl (pure Python) + sympy + strictyaml
+```
+
+```python
+from ymf.compose import load_composed
+from ymf.symbolic.ufl import forms
+
+f = forms(load_composed("examples/kovasznay_flow.ymf"), "equal_order_p1")
+f.F          # the residual F(u; w): Galerkin + the stabilization the spec states
+f.J          # ufl.derivative(F, u)
+f.dirichlet  # data: component, V.sub path, region tags (None: the whole boundary), UFL value, numpy code
+f.initial, f.exact   # per component: a UFL expression of x, t and its numpy code
+f.tau        # the UFL taus that were added ({"tau_v": ..., "tau_p": ...})
+```
+
+Without `domain=` and `space=` the forms live on a minimal pure-UFL simplex mesh and Lagrange element (basix's if basix
+is installed), which is enough to build, differentiate and lower them. To solve, give the solver's own objects:
+`forms(doc, name, domain=msh.ufl_domain())` returns the element (`f.element`) to build the space from, and
+`forms(doc, name, space=V.ufl_function_space(), u=u, u_n=u_n, w=ufl.TestFunction(V), t=t, t_n=t_n, dt=dt)` the forms on
+dolfinx's `Function` s and `Constant` s. Dirichlet values go in as data: a driver interpolates `d["code"]` (numpy in
+`x`, `y`, `t`) into the sub-space `V.sub(*d["path"])` on the facets of `d["tags"]` (or the whole boundary).
+
+## The Galerkin residual
+
+One line per scalar component `i`, test function `w_i`; backward Euler in time, and a spec with no time interval is
+steady (a mass term in a steady spec, as Kovasznay's `rho dv/dt`, is dropped):
+
+```
+F_i = (m_i(u) - m_i(u_n))/dt w_i dx - (f_i - a_i grad phi_i) . grad w_i dx + (r_i + H_i) w_i dx
+      + (f_i . n) w_i ds + [neumann: g w_i ds] + [robin: (g - alpha u)/beta w_i ds]
+```
+
+`u` is one `Coefficient` on the mixed element of the discretization's `finite_element` (`fields`, or `velocity` for the
+vector unknown and `pressure` for a scalar one: Taylor-Hood is `velocity: {CG, 2}, pressure: {CG, 1}`), `x y z` are the
+`SpatialCoordinate`, `t` and `dt` are `Constant` s, `D(u_k, j)` is `u_k.dx(j)`. A neumann value is the outward diffusive
+flux `(-a grad phi) . n`, the sign `adr_problem` has. The boundary integral of `f . n` is the by-parts term of the
+advective flux over every facet; on a Dirichlet facet the test function takes it away.
+
+## Residual stabilization
+
+Read from the discretization's `stabilization`, else the stabilization block of its weak form, else the word of the
+weak form's `stabilization_method` (`SUPG`, `SUPG/PSPG`, `none`); `forms(..., stabilization=)` overrides. `SUPG` is for
+one scalar equation, `ASGS` (= SUPG/PSPG) for a velocity-pressure system. The taus are the ones Proteus records
+(`proteus.ADRProblem.stabilization_record`, what `pro weak` writes as `tau_formulas`); `G = K^T K`, `K = JacobianInverse`,
+`h = CellDiameter`:
+
+| | `tau: metric` | `tau: element_size` |
+|---|---|---|
+| scalar, `tau` | `1/sqrt(v.Gv + CI nu^2 G:G + 4 r'^2 + 4 m_t'^2 + 1e-8)`, `CI = 36^2` | `1/(2 abs(v)/h + 4 nu/h^2 + abs(r') + abs(m_t') + 1e-8)` |
+| velocity, `tau_v` | `1/sqrt(Ct A0^2 + a.Ga + 1e-12 + Cd nu^2 G:G)`, `a = rho v`, `Ct = 4`, `Cd = 36` | `1/(4 nu/h^2 + 2 rho abs(v)/h + abs(A0))` |
+| pressure, `tau_p` | `1/(eps tr(G) tau_v)`, `eps = 1` | `4 nu + 2 rho abs(v) h + abs(A0) h^2` |
+
+`v = f' - a' grad phi` (scalar), `nu` the largest diagonal entry of `a` times `phi'` (scalar) or the smallest of the
+momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to `F`:
+
+* scalar: `tau R (v.grad w + div(a grad w) - r' w) dx`, `R = m_t + div(f - a grad phi) + r`;
+* velocity-pressure: `tau_v R_m . (rho (v.grad) w + nu lap w + grad q) dx + tau_p R_c div w dx`;
+* `shock_capturing` (scalar): `nu_sc grad u . grad w dx`, `nu_sc = factor abs(R) (1/sqrt(gGg + 1e-12))^(2-beta)
+  (1/(reference sqrt(G:G + 1e-12)))^(beta-1)` (`element_size`: `factor h abs(R) / (2 abs(grad u))`);
+* `lagged: true` takes the advective velocity of tau from `u_n` (a steady problem's `u_n` is the previous iterate);
+  `shock_capturing.lagged: true` takes the whole viscosity from `u_n`.
+
+A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, no shock capturing. `J` differentiates
+tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
+
+## What it refuses, and why
+
+| asked for | refused because |
+|---|---|
+| `entropy_viscosity`, `graph_viscosity_smoothness`, `graph_viscosity_entropy_residual` | algebraic methods on the matrix, not forms |
+| FCT (`scheme: graph_viscosity_convex_limiting`) | convex limiting is algebraic |
+| `regularize: {...: {by: exact_cut_cells}}` (`useExact`) | exact cut-cell quadrature is the solver's; UFL integrates a smooth function |
+| a discretization with `subproblems` | the coupling between split sub-problems is the driver's, not UFL (each sub-problem's own form is not emitted yet) |
+| a `proteus_modules` entry naming an `mprans` kernel | a hand-written kernel is not generated from the spec |
+| `imposed: weak` (Nitsche) | not emitted yet |
+| `time_integration` other than `backward_euler` | `bdf2` and Runge-Kutta stepping are the driver's |
+| a boundary region chosen by a predicate under a neumann or robin condition | UFL integrates over tagged facets: give the region `tags` |
+
+Each raises `UFLRefusal` (a `SymbolicError`) naming the thing.
+
+## Checked
+
+`tests/test_ufl.py` builds, differentiates and lowers the forms of `poisson`, `heat_equation`, `nonlinear_diffusion`,
+a steady advection-diffusion at a Peclet number of 1000 with SUPG (`tests/fixtures/ufl/adr_supg_pe1000.ymf`) and
+`kovasznay_flow` (Taylor-Hood; equal-order SUPG/PSPG), and a Poisson problem with Dirichlet, Neumann and Robin conditions by
+tag (`tests/fixtures/ufl/poisson_mixed_bc.ymf`), evaluates the taus at a given geometry against the formulas
+above, and refuses each case of the last table. It runs under `fenics-ufl` 2024.2.0 and 2026.2.1. Solving them is not in CI;
+the dolfinx numbers against Proteus's `ADRProblem` on the same meshes (the five cases below, with their rates) are in
+the pull request that added this.
