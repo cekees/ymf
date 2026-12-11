@@ -348,7 +348,7 @@ def _basix_free_vector_element():
     return _element(ufl.Cell("triangle"), "CG", 1, (2,))
 
 
-def test_a_sub_problem_form_equals_the_whole_problems_for_the_same_equations():
+def test_a_sub_problem_form_has_the_equations_the_whole_problems_has_for_the_same_unknowns():
     # the tracer alone, as one problem: the split reader reads ymf's plain data back, the whole reader the sympy
     doc = load(TRACER)
     t = forms(doc, "split", subproblem="tracer")
@@ -393,8 +393,100 @@ def test_the_two_phase_dam_breaks_sub_problems_say_what_they_cannot_emit():
     assert set(mcorr.known) == {"χh", "φ"} and "φc" in mcorr.unknowns
 
 
-def test_a_weakly_imposed_dirichlet_condition_is_refused():
+# ------------------------------------------------------------------------------------------------------------------
+# round 2: weak (Nitsche) Dirichlet
+# ------------------------------------------------------------------------------------------------------------------
+
+
+def weak_poisson(form=None, penalty=None, order=None):
     doc = example("poisson")
-    doc["model"]["strong_form"]["boundary_conditions"][0]["imposed"] = "weak"
-    with pytest.raises(UFLRefusal, match="Nitsche"):
+    bc = doc["model"]["strong_form"]["boundary_conditions"][0]
+    bc["imposed"] = "weak"
+    if form:
+        bc["form"] = form
+    if penalty is not None:
+        bc["penalty"] = penalty
+    if order:
+        doc["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["order"] = order
+    return doc
+
+
+def test_a_weak_dirichlet_condition_is_a_form_and_leaves_no_data_to_set():
+    strong, weak = forms(example("poisson"), "P1_linear"), forms(weak_poisson(), "P1_linear")
+    assert strong.dirichlet and not strong.weak
+    assert weak.dirichlet == []
+    (w,) = weak.weak
+    assert (w["component"], w["form"], w["sigma"], w["penalty_factor"], w["path"]) == ("u", "symmetric", 1.0, 1.0, [])
+    assert w["penalty"] == 2.0 and w["code"] == "0.0"          # the exterior flux's own constant for a Poisson problem
+    assert extract_type(weak.F, FacetArea) and not extract_type(strong.F, FacetArea)       # penalty / h_f
+    assert [a.number() for a in weak.F.arguments()] == [0] and sorted(a.number() for a in weak.J.arguments()) == [0, 1]
+    assert lowered(weak.J).integral_data and weak.F != strong.F
+
+
+def test_the_penalty_is_the_stated_constant_or_proteus_own_scaled_by_the_degree():
+    stated = forms(weak_poisson("symmetric", 10.0), "P1_linear").weak[0]
+    assert stated["penalty"] == 10.0 and stated["penalty_factor"] == 1.0
+    # an unstated penalty is the exterior flux of the form: 2 (Diffusion_*IPG_exterior); with advection 100 (SIPG),
+    # 10 (NIPG), 2 (IIPG): Advection_DiagonalUpwind_Diffusion_*IPG_exterior
+    assert forms(weak_poisson("nonsymmetric"), "P1_linear").weak[0]["sigma"] == -1.0
+    assert forms(weak_poisson("incomplete"), "P1_linear").weak[0]["sigma"] == 0.0
+    from ymf.symbolic.ufl import WEAK_DEFAULT_PENALTY
+    assert WEAK_DEFAULT_PENALTY[True] == {"symmetric": 100.0, "nonsymmetric": 10.0, "incomplete": 2.0}
+    assert WEAK_DEFAULT_PENALTY[False] == {"symmetric": 2.0, "nonsymmetric": 2.0, "incomplete": 2.0}
+    pe = _with(load(PE1000), "P1_supg")
+    pe["model"]["strong_form"]["boundary_conditions"][0].update(imposed="weak")
+    assert forms(pe, "P1_supg").weak[0]["penalty"] == 100.0
+    # the diffusion-only exterior flux scales the penalty by the diffusion's largest entry, the advective ones do not
+    # (scale_penalty=1 in Diffusion_*IPG_exterior, the wrapper's default 0 in Advection_DiagonalUpwind_Diffusion_*)
+    assert forms(weak_poisson("symmetric", 10.0), "P1_linear").weak[0]["scaled_by_diffusion"] is True
+    assert forms(pe, "P1_supg").weak[0]["scaled_by_diffusion"] is False
+    # degrees up to 2 keep the constant, above it p**2 (NF_base.penaltyOrderFactor)
+    assert forms(weak_poisson("symmetric", 10.0, 2), "P1_linear").weak[0]["penalty_factor"] == 1.0
+    assert forms(weak_poisson("symmetric", 10.0, 3), "P1_linear").weak[0]["penalty_factor"] == 9.0
+
+
+def test_the_nitsche_terms_have_the_kinds_the_form_names():
+    # symmetric and nonsymmetric differ only in the adjoint term's sign, incomplete drops it: the three forms' F differ
+    # pairwise, and the symmetric one's Jacobian is symmetric in its arguments' roles (Poisson, a linear problem)
+    f = {k: forms(weak_poisson(k, 10.0), "P1_linear") for k in ("symmetric", "nonsymmetric", "incomplete")}
+    assert len({str(x.F) for x in f.values()}) == 3
+    # the adjoint term is the one that dots the normal with the gradient of the test function: the incomplete form has
+    # the consistency term's normal alone, the other two have both
+    count = {k: str(x.F).count("n[") for k, x in f.items()}
+    assert count["incomplete"] < count["symmetric"] == count["nonsymmetric"]
+
+
+def test_a_weak_condition_integrates_over_its_own_facets_only():
+    doc = load(MIXED)
+    bc = doc["model"]["strong_form"]["boundary_conditions"][0]
+    bc.update(imposed="weak", penalty=10.0)
+    f = forms(doc, "P1")
+    ids = sorted(i.subdomain_id() for i in f.F.integrals() if i.integral_type() == "exterior_facet")
+    assert set(ids) >= {1, 2, 3, 4}                       # the weak region's tags carry the Nitsche terms
+    assert f.dirichlet == [] and {w["region"] for w in f.weak} == {"fixed"} and f.weak[0]["tags"] == [1, 4]
+
+
+def test_a_velocity_pressure_weak_condition_builds_with_the_pressure_adjoint_and_both_upwind_fluxes():
+    doc = example("kovasznay_flow")
+    for bc in doc["model"]["strong_form"]["boundary_conditions"]:
+        bc.update(imposed="weak", penalty=10.0)
+    lf = forms(doc, "taylor_hood")
+    gd = forms(doc, "taylor_hood", weak_upwind="godunov")
+    assert [w["component"] for w in lf.weak] == ["v_0", "v_1"] and lf.dirichlet == []
+    assert lf.up_to_constant == ["p"] and lf.weak[0]["path"] == [0, 0] and lf.weak[1]["path"] == [0, 1]
+    assert str(lf.F) != str(gd.F)
+    for f in (lf, gd):
+        assert lowered(f.J).integral_data
+    with pytest.raises(UFLRefusal, match="lax_friedrichs or godunov"):
+        forms(doc, "taylor_hood", weak_upwind="central")
+
+
+def test_weak_conditions_that_have_no_form_here_are_refused():
+    doc = weak_poisson()
+    doc["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["family"] = "DG"
+    with pytest.raises(UFLRefusal, match="discontinuous space"):
         forms(doc, "P1_linear")
+    inflow = weak_poisson()
+    inflow["model"]["strong_form"]["boundary_conditions"][0]["only"] = "inflow"
+    with pytest.raises(SymbolicError, match="only on inflow"):
+        forms(inflow, "P1_linear")

@@ -53,10 +53,20 @@ driver's and is refused by name: the whole discretization (the sequence, the lag
 condition whose value is another sub-problem's boundary trace. ``UFLForms.reads`` and ``writes_back`` carry the plain
 data the driver needs.
 
+**A weakly imposed Dirichlet condition** (``imposed: weak``, ``form`` symmetric / nonsymmetric / incomplete, ``penalty``)
+is emitted as Nitsche terms in ``F``, with the penalty Proteus's exterior flux uses for the same spec (``pro weak``
+records it): ``pen = C / h_f * max_a`` (``max_a`` only for a diffusion-only problem, as Proteus's ``Diffusion_*IPG_exterior``
+does; the advective exterior fluxes use ``C / h_f``; ``C`` the stated penalty; unstated, the exterior flux's own: 2 for a pure
+diffusion, 100 / 10 / 2 for SIPG / NIPG / IIPG with advection; ``h_f`` the facet length in 2D, its longest edge in 3D;
+``p**2`` times that for a continuous degree ``p > 2``). The condition's entries are in ``UFLForms.weak``, the Dirichlet
+data stays in ``UFLForms.dirichlet`` only when it is strong. ``_nitsche`` has the terms and the upwind exterior flux of an
+advective equation whose component is set.
+
 Refused, by name: ``entropy_viscosity``, FCT (``graph_viscosity_convex_limiting``) and the graph viscosities
 (algebraic, not forms), ``exact_cut_cells`` of a whole discretization (a field the solver supplies per point: a split
 sub-problem reads it as a known field), a split discretization as a whole, a ``proteus_modules`` entry naming a
-hand-written ``mprans`` kernel, and a weakly imposed Dirichlet condition (Nitsche; not emitted yet).
+hand-written ``mprans`` kernel, a weakly imposed Dirichlet condition on a discontinuous space or with ``only``, and the
+Dirichlet data of a trace of another sub-problem.
 """
 
 from __future__ import annotations
@@ -457,8 +467,8 @@ class UFLForms:
     #: Dirichlet data: ``{component, unknown, path, tags|where, value, code}``; ``path`` indexes ``V.sub``
     dirichlet: List[Dict[str, Any]]
     #: weakly imposed (Nitsche) Dirichlet conditions, already in ``F``: ``{component, unknown, region, tags|where, form,
-    #: sigma, penalty (the constant in penalty/h as stated or Proteus's own), penalty_factor (the degree's), path, value,
-    #: code}``
+    #: sigma, penalty (the constant in penalty/h as stated or Proteus's own), penalty_factor (the degree's), scaled_by_diffusion (the penalty
+    #: carries ``max_a``: a problem without advection), path, value, code}``
     weak: List[Dict[str, Any]]
     #: per component: UFL expressions of x (and t) and their numpy code
     initial: Dict[str, Dict[str, Any]]
@@ -1106,8 +1116,6 @@ def _emit_conditions(P, names, now, comps_u, comps_w, element, ds, n, F, domain,
                     region=region, tags=selector.get("flags"), where=selector.get("where"),
                     value=to_ufl(v, scalar), code=to_code(v)))
         if item["kind"] == "dirichlet" and item["imposed"] == "weak":
-            raise UFLRefusal("boundary condition on %s: a weakly imposed (Nitsche) Dirichlet condition is not emitted "
-                             "yet" % region)
             F = _nitsche(P, item, now, comps_u, comps_w, element, ds, n, F, domain, scalar, weak, upwind)
     return dirichlet, weak, F
 
@@ -1119,15 +1127,17 @@ def _nitsche(P, item, now, comps_u, comps_w, element, ds, n, F, domain, scalar, 
 
         + ((-a grad phi(u)).n + pen max_a (u_k - g_k)) w_i ds           consistency and penalty
         - sigma (u_k - g_k) (a grad w_i).n ds                            adjoint consistency (SIPG +1, NIPG -1, IIPG 0)
-        pen = factor C / h_f,   max_a = max(0, entries of a),   (x max(1, dphi/du at g) for a nonlinear potential)
+        pen = factor C / h_f,   max_a = max(0, entries of a)  (1 if any equation advects: the advective exterior fluxes
+        do not scale the penalty by ``a``),   x max(1, dphi/du at g) for a nonlinear potential
 
     ``h_f`` is the facet's diameter (length in 2D, longest edge in 3D), ``C`` the stated penalty or the exterior
     flux's own, ``factor`` ``p**2`` for a continuous space of degree ``p > 2`` (``NF_base.penaltyOrderFactor``). An
     equation whose own component is set also takes an upwind advective flux in place of the interior one the Galerkin
     form has there: Proteus's exterior flux is Godunov's (the interior flux where the speeds ``df_ii.n`` of the interior
     and the boundary state are both outgoing, the flux of ``g`` where both are incoming, the sign of the shock speed
-    between: ``weak_upwind="godunov"``), a switch whose Newton iteration cycles on Kovasznay Taylor-Hood (diverged at
-    16, 32 and 64 cells, stalling at a residual of 5e-3); the default is the local Lax-Friedrichs flux
+    between: ``weak_upwind="godunov"``), a switch whose Newton iteration cycles on Kovasznay Taylor-Hood (failed at
+    32 cells with the stated penalty 10, and at 16 and 32 with the penalty scaled by ``a``, with or without backtracking, L2 and
+    critical-point line searches; it converged at the other meshes of 8..64); the default is the local Lax-Friedrichs flux
     ``(f(u) + f(g)).n/2 - max(|df_ii(u).n|, |df_ii(g).n|) (g - u)/2``, which is the same upwind flux for linear
     advection (``f = a u``: ``f(u).n`` outflow, ``f(g).n`` inflow), continuous, and converges. An unknown set weakly
     that another equation's advective flux carries (the velocity in the continuity equation's flux) takes the
@@ -1175,14 +1185,17 @@ def _nitsche(P, item, now, comps_u, comps_w, element, ds, n, F, domain, scalar, 
                 for k in range(dim):
                     if tensor[j, k] != 0:
                         max_a = ufl.max_value(max_a, a[j][k])
-            scale = pen * max_a
+            # a diffusion-only problem's exterior flux scales the penalty by max_a (``Diffusion_*IPG_exterior``:
+            # scale_penalty=1); the advective ones do not (``Advection_DiagonalUpwind_Diffusion_*IPG_exterior`` leave
+            # the wrapper's default scale_penalty=0), so there the penalty is the constant over h, whatever ``a`` is
+            scale = pen * max_a if not advective else pen
             if ck in eq.potential:
                 scale = scale * ufl.max_value(1.0, to_ufl(sympy.diff(eq.potential[ck], syms[ck]), bc_scope))
             jump = comps_u[ck] - gvals[ck]
             F += (-qn * wi + scale * jump * wi) * dsr - sigma * jump * adjoint * dsr
     for c, g in gvals.items():
         weak.append(dict(component=c, unknown=item["unknown"], region=region, tags=selector.get("flags"),
-                         where=selector.get("where"), form=form, sigma=sigma, penalty=constant, penalty_factor=factor,
+                         where=selector.get("where"), form=form, sigma=sigma, penalty=constant, penalty_factor=factor, scaled_by_diffusion=not advective,
                          path=_path(list(P.ranks), item["unknown"], P.ranks, c, dim), value=g,
                          code=to_code(item["values"][c])))
     return F
