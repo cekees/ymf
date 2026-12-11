@@ -19,6 +19,10 @@ from ufl.algorithms import compute_form_data  # noqa: E402
 from ufl.algorithms.analysis import extract_coefficients, extract_constants  # noqa: E402
 
 from ymf.compose import load_composed  # noqa: E402
+from ufl.algorithms.analysis import extract_type  # noqa: E402
+from ufl.geometry import FacetArea  # noqa: E402
+
+from ymf.symbolic.language import SymbolicError  # noqa: E402
 from ymf.symbolic.ufl import CONSTANTS, UFLRefusal, finite_elements, forms  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -256,23 +260,18 @@ def test_exact_cut_cells_are_refused():
         forms(doc, "P1_supg")
 
 
-def test_a_split_discretization_is_refused():
-    doc = _with(load(PE1000), "P1_supg", subproblems=[{"name": "a"}, {"name": "b"}])
-    with pytest.raises(UFLRefusal, match="split.*sub-problems"):
+def test_a_split_discretization_is_refused_as_a_whole_and_the_coupling_is_named():
+    doc = _with(load(PE1000), "P1_supg", subproblems=[{"name": "a"}, {"name": "b", "lags": {"v": {"via": "a"}}}])
+    with pytest.raises(UFLRefusal, match=r"split into sub-problems \(a, b\).*b reads v via a.*coupling"):
         forms(doc, "P1_supg")
+    with pytest.raises(UFLRefusal, match="not split"):
+        forms(load(PE1000), "P1_supg", subproblem="a")
 
 
 def test_a_handwritten_mprans_kernel_is_refused():
     doc = _with(load(PE1000), "P1_supg", proteus_modules={"physics": "proteus.mprans.RANS2P", "numerics": "proteus.mprans.RANS2P"})
     with pytest.raises(UFLRefusal, match="mprans"):
         forms(doc, "P1_supg")
-
-
-def test_a_weakly_imposed_dirichlet_condition_is_refused():
-    doc = example("poisson")
-    doc["model"]["strong_form"]["boundary_conditions"][0]["imposed"] = "weak"
-    with pytest.raises(UFLRefusal, match="Nitsche"):
-        forms(doc, "P1_linear")
 
 
 def test_a_time_stepper_that_is_not_backward_euler_is_refused():
@@ -301,3 +300,101 @@ def test_a_discretization_without_an_element_says_so():
         forms(doc, "P1_linear")
     with pytest.raises(UFLRefusal, match="no discretization named"):
         finite_elements(example("poisson"), "nope")
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# round 2: split sub-problems
+# ------------------------------------------------------------------------------------------------------------------
+
+TRACER = HERE / "fixtures" / "ufl" / "split_flow_tracer.ymf"
+
+
+def test_each_sub_problem_has_its_own_form_and_the_known_field_is_a_coefficient():
+    doc = load(TRACER)
+    flow, tracer = forms(doc, "split", subproblem="flow"), forms(doc, "split", subproblem="tracer")
+    assert flow.subproblem == "flow" and flow.known == {} and flow.reads == {}
+    assert flow.up_to_constant == ["p"] and [d["component"] for d in flow.dirichlet] == ["v_0", "v_1"]
+    assert flow.time == [0.0, 1.0] and flow.stabilization["method"] == "none"
+    assert list(flow.unknowns) == ["v", "p"] and [e["order"] for e in flow.elements] == [2, 1]
+    # the tracer's unknown is c alone; v is a Coefficient of its own (P1 vector) that F reads, J does not differentiate
+    assert list(tracer.unknowns) == ["c"] and sorted(tracer.known) == ["v"]
+    assert tracer.reads["v"]["via"] == "flow" and tracer.reads["v"]["at"] == "current_step"
+    assert tracer.known["v"] in extract_coefficients(tracer.F)
+    assert tracer.known["v"] not in [tracer.u, tracer.u_n]
+    assert tracer.stabilization["method"] == "SUPG" and "tau" in tracer.tau
+    assert [a.number() for a in tracer.F.arguments()] == [0]
+    assert sorted(a.number() for a in tracer.J.arguments()) == [0, 1]
+    assert lowered(tracer.J).integral_data and lowered(flow.J).integral_data
+    assert len(extract_coefficients(tracer.J)) == len(extract_coefficients(tracer.F))
+
+
+def test_a_driver_passes_the_known_field_it_has_and_a_stray_one_is_refused():
+    doc = load(TRACER)
+    domain = ufl.Mesh(_basix_free_vector_element())
+    V = ufl.FunctionSpace(domain, _basix_free_vector_element())
+    mine = ufl.Coefficient(V)
+    f = forms(doc, "split", subproblem="tracer", known={"v": mine})
+    assert f.known["v"] is mine and mine in extract_coefficients(f.F)
+    with pytest.raises(UFLRefusal, match="reads v"):
+        forms(doc, "split", subproblem="tracer", known={"v": mine, "q": mine})
+    with pytest.raises(UFLRefusal, match="reads none"):
+        forms(doc, "split", subproblem="flow", known={"v": mine})
+    with pytest.raises(UFLRefusal, match="no sub-problem named"):
+        forms(doc, "split", subproblem="nope")
+
+
+def _basix_free_vector_element():
+    from ymf.symbolic.ufl import _element
+    return _element(ufl.Cell("triangle"), "CG", 1, (2,))
+
+
+def test_a_sub_problem_form_equals_the_whole_problems_for_the_same_equations():
+    # the tracer alone, as one problem: the split reader reads ymf's plain data back, the whole reader the sympy
+    doc = load(TRACER)
+    t = forms(doc, "split", subproblem="tracer")
+    solo = copy.deepcopy(doc)
+    sf = solo["model"]["strong_form"]
+    sf["unknowns"] = [u for u in sf["unknowns"] if u["name"] == "c"]
+    sf["equations"] = [e for e in sf["equations"] if e["name"] == "transport"]
+    sf["boundary_conditions"] = [b for b in sf["boundary_conditions"] if b["variable"] == "c"]
+    sf["coefficients"]["v"] = {"formula": "(1, 0)"}
+    entry = solo["solution_paths"]["discretizations"][0]
+    entry.pop("subproblems")
+    entry["finite_element"] = {"fields": {"family": "CG", "order": 1}}
+    entry["stabilization"] = {"method": "SUPG", "tau": "metric", "lagged": True}
+    whole = forms(solo, "split")
+    # same terms: both have the SUPG tau, one Dirichlet component, the mass line and the same arguments
+    assert whole.stabilization == t.stabilization and set(whole.tau) == set(t.tau)
+    assert [d["component"] for d in whole.dirichlet] == [d["component"] for d in t.dirichlet] == ["c"]
+    assert whole.time == t.time
+
+
+def test_what_is_the_coupling_between_sub_problems_is_refused_by_name():
+    doc = load(TRACER)
+    entry = doc["solution_paths"]["discretizations"][0]
+    entry["subproblems"][1]["lags"] = {"v": {"via": "flow", "at": "current_step"}}
+    doc["model"]["strong_form"]["boundary_conditions"].append(
+        {"region": "inlet", "variable": "c", "type": "dirichlet", "trace": {"of": "c", "via": "flow", "at": "previous_step"}})
+    doc["model"]["strong_form"]["boundary_conditions"].pop(1)
+    with pytest.raises(UFLRefusal, match="trace of c via sub-problem flow.*coupling"):
+        forms(doc, "split", subproblem="tracer")
+
+
+def test_the_two_phase_dam_breaks_sub_problems_say_what_they_cannot_emit():
+    doc = load(HERE / "fixtures" / "two_phase" / "dambreak.ymf")
+    with pytest.raises(UFLRefusal, match="split into sub-problems \\(flow, vof, ncls, rdls, mcorr\\).*coupling"):
+        forms(doc)
+    with pytest.raises(UFLRefusal, match="component restriction|restriction"):
+        forms(doc, subproblem="flow")           # free slip: a condition on the normal component only
+    # the level-set sub-problems read the others' fields as known ones and are forms
+    ncls = forms(doc, subproblem="ncls")
+    assert sorted(ncls.known) == ["v"] and ncls.stabilization["method"] == "none"
+    mcorr = forms(doc, subproblem="mcorr")
+    assert set(mcorr.known) == {"χh", "φ"} and "φc" in mcorr.unknowns
+
+
+def test_a_weakly_imposed_dirichlet_condition_is_refused():
+    doc = example("poisson")
+    doc["model"]["strong_form"]["boundary_conditions"][0]["imposed"] = "weak"
+    with pytest.raises(UFLRefusal, match="Nitsche"):
+        forms(doc, "P1_linear")
