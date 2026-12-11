@@ -68,6 +68,12 @@ momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to 
 * `lagged: true` takes the advective velocity of tau from `u_n` (a steady problem's `u_n` is the previous iterate);
   `shock_capturing.lagged: true` takes the whole viscosity from `u_n`.
 
+`G = K^T K` is the metric of the reference simplex, which is not equilateral, so `tau: metric` depends on the order a solver
+numbers a cell's vertices (the same triangle listed in another order has another `G`): Pe 1000 SUPG P1 at 16 cells is
+2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake, and `tau: element_size`, which does not read `K`, agrees to four
+digits in dolfinx and Firedrake. Compare two solvers with `tau: element_size`, or expect differences of up to 10% in the
+error with the metric tau.
+
 A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
 

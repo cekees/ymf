@@ -138,6 +138,24 @@ def test_the_scalar_metric_tau_is_the_recorded_formula():
     assert CONSTANTS["CI"] == 36.0 ** 2
 
 
+def test_the_metric_tau_depends_on_the_local_vertex_order_and_the_element_size_tau_does_not():
+    """G = K^T K is the metric of the *reference* simplex, which is not equilateral: the same triangle with its vertices
+    listed in another order has another G, so another tau (dolfinx and Firedrake number a mesh's local vertices
+    differently: Pe 1000 SUPG P1 at 16 cells 2.631e-3 against 2.404e-3, and the same with ``tau: element_size``)."""
+    f = forms(load(PE1000), "P1_supg")
+    fh = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "element_size"})
+    x = np.array([[0.0, 0.0], [0.1, 0.0], [0.0, 0.05]])
+    taus, taus_h = [], []
+    for order in ([0, 1, 2], [1, 2, 0], [2, 0, 1]):
+        v = x[order]
+        J = np.column_stack([v[1] - v[0], v[2] - v[0]])
+        geometry = {"K": np.linalg.inv(J), "h": 0.1}
+        taus.append(_tau(f, "tau", geometry))
+        taus_h.append(_tau(fh, "tau", geometry))
+    assert (max(taus) - min(taus)) / max(taus) > 1e-2
+    assert max(taus_h) == min(taus_h)
+
+
 def test_the_scalar_element_size_tau():
     f = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "element_size"})
     h, b, nu = GEOMETRY["h"], np.array([1.0, 0.5]), 1.0e-3
