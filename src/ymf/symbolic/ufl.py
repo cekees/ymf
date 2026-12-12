@@ -44,10 +44,29 @@ for a scalar equation, ``ASGS`` (SUPG/PSPG) for a velocity-pressure system. Taus
 ``pro weak`` writes the same formulas as text (``tau_formulas``); ``tests/test_ufl.py`` checks the ones here against
 that record's constants. ``J`` differentiates ``tau`` too (the exact Newton Jacobian); Proteus's drops ``dtau``.
 
+**A split discretization** is emitted one sub-problem at a time: ``forms(doc, discretization, subproblem="tracer",
+known={"v": v_h})`` reads the sub-problem's plain data (:func:`ymf.symbolic.split_problem`: the same ADR slots as code
+strings, its boundary conditions and stabilization) and writes its residual ``F`` and ``J`` exactly as above, with every
+field it reads from another sub-problem (its ``lags``) a *known field*: a UFL expression the driver passes (a dolfinx
+``Function`` of the flow's velocity) or, if none is passed, a ``Coefficient`` on a Lagrange P1 space. The coupling is the
+driver's and is refused by name: the whole discretization (the sequence, the lags, what is written back), and a
+condition whose value is another sub-problem's boundary trace. ``UFLForms.reads`` and ``writes_back`` carry the plain
+data the driver needs.
+
+**A weakly imposed Dirichlet condition** (``imposed: weak``, ``form`` symmetric / nonsymmetric / incomplete, ``penalty``)
+is emitted as Nitsche terms in ``F``, with the penalty Proteus's exterior flux uses for the same spec (``pro weak``
+records it): ``pen = C / h_f * max_a`` (``max_a`` only for a diffusion-only problem, as Proteus's ``Diffusion_*IPG_exterior``
+does; the advective exterior fluxes use ``C / h_f``; ``C`` the stated penalty; unstated, the exterior flux's own: 2 for a pure
+diffusion, 100 / 10 / 2 for SIPG / NIPG / IIPG with advection; ``h_f`` the facet length in 2D, its longest edge in 3D;
+``p**2`` times that for a continuous degree ``p > 2``). The condition's entries are in ``UFLForms.weak``, the Dirichlet
+data stays in ``UFLForms.dirichlet`` only when it is strong. ``_nitsche`` has the terms and the upwind exterior flux of an
+advective equation whose component is set.
+
 Refused, by name: ``entropy_viscosity``, FCT (``graph_viscosity_convex_limiting``) and the graph viscosities
-(algebraic, not forms), ``exact_cut_cells`` (a field the solver supplies per point), a split discretization's
-sub-problems (the coupling between them is the driver's, not UFL), a ``proteus_modules`` entry naming a hand-written
-``mprans`` kernel, and a weakly imposed Dirichlet condition (Nitsche; not emitted yet).
+(algebraic, not forms), ``exact_cut_cells`` of a whole discretization (a field the solver supplies per point: a split
+sub-problem reads it as a known field), a split discretization as a whole, a ``proteus_modules`` entry naming a
+hand-written ``mprans`` kernel, a weakly imposed Dirichlet condition on a discontinuous space or with ``only``, and the
+Dirichlet data of a trace of another sub-problem.
 """
 
 from __future__ import annotations
@@ -67,7 +86,7 @@ except ImportError as exc:                                   # pragma: no cover 
     raise ImportError("ymf.symbolic.ufl needs fenics-ufl: pip install 'ymf[ufl]'") from exc
 
 from ymf.symbolic.adr import classify, to_code
-from ymf.symbolic.language import D, Dt, SymbolicError, parse_expression
+from ymf.symbolic.language import D, Dt, Space, SymbolicError, parse_expression
 
 __all__ = ["forms", "finite_elements", "to_ufl", "UFLForms", "UFLRefusal", "METRIC", "CONSTANTS"]
 
@@ -313,14 +332,21 @@ def _discretization(doc: Dict[str, Any], name: Optional[str]) -> Optional[Dict[s
     raise UFLRefusal("no discretization named %r (have %s)" % (name, ", ".join(str(e.get("name")) for e in entries)))
 
 
-def _refuse_what_is_not_a_form(entry: Optional[Dict[str, Any]], doc: Dict[str, Any]) -> None:
+def _refuse_what_is_not_a_form(entry: Optional[Dict[str, Any]], doc: Dict[str, Any],
+                               subproblem: Optional[str] = None) -> None:
     if entry is None:
         return
     where = "discretization %s" % entry.get("name")
-    if entry.get("subproblems"):
+    if entry.get("subproblems") and subproblem is None:
+        subs = entry["subproblems"]
+        reads = ["%s reads %s" % (s.get("name", "?"), ", ".join(
+            "%s%s" % (k, (" via %s" % v["via"]) if isinstance(v, dict) and v.get("via") else "")
+            for k, v in (s.get("lags") or {}).items())) for s in subs if s.get("lags")]
         raise UFLRefusal(
-            "%s is split into sub-problems (%s): the coupling between split sub-problems is the driver's, not UFL; "
-            "each sub-problem's form is not emitted yet" % (where, ", ".join(s.get("name", "?") for s in entry["subproblems"])))
+            "%s is split into sub-problems (%s): the sequence, the lags between them (%s) and what they write back are "
+            "the coupling, which is the driver's, not UFL; name one sub-problem (subproblem=...) for its form, with "
+            "the fields it reads as Coefficients" % (
+                where, ", ".join(s.get("name", "?") for s in subs), "; ".join(reads) or "none"))
     detail = entry.get("discretization")
     scheme = entry.get("scheme") or (detail.get("scheme") if isinstance(detail, dict) else None)
     if scheme in _REFUSED_SCHEMES:
@@ -332,7 +358,8 @@ def _refuse_what_is_not_a_form(entry: Optional[Dict[str, Any]], doc: Dict[str, A
                          "there is no form to emit" % (where, ", ".join(sorted(map(str, named)))))
     if entry.get("stabilization") is not None:
         _refuse_method(entry["stabilization"], where + " stabilization")
-    if any(r.get("by") == "exact_cut_cells" for r in (entry.get("regularize") or {}).values()):
+    if subproblem is None and any(
+            r.get("by") == "exact_cut_cells" for r in (entry.get("regularize") or {}).values()):
         raise UFLRefusal("%s regularizes by exact_cut_cells (useExact): exact cut-cell quadrature is the solver's, "
                          "UFL integrates a smooth function" % where)
 
@@ -381,27 +408,36 @@ def _checked_method(resolved: Dict[str, Any]) -> Dict[str, Any]:
     return resolved
 
 
-def finite_elements(doc: Dict[str, Any], discretization: Optional[str] = None) -> List[Dict[str, Any]]:
-    """``[{unknown, rank, family, order}]`` in the order of the unknowns: what the discretization's
-    ``finite_element`` says each unknown lives in (``fields`` for all, or ``velocity`` for the vector unknown and
-    ``pressure`` for a scalar one)."""
+def _unknowns_of_block(unknowns, block, where):
+    """``[{unknown, rank, family, order}]`` in the order of ``unknowns`` (``[(name, rank)]``) for a ``finite_element``
+    block (``fields`` for all, or ``velocity`` for a vector unknown and ``pressure`` for a scalar one)."""
     from ymf.spaces import resolve
-    entry = _discretization(doc, discretization)
-    block = (entry or {}).get("finite_element") or {}
     if not block:
-        raise UFLRefusal("the discretization states no finite_element: UFL needs the element of each unknown")
+        raise UFLRefusal("%s states no finite_element: UFL needs the element of each unknown" % where)
     out = []
-    for u in doc["model"]["strong_form"]["unknowns"]:
-        name, rank = (u, 0) if isinstance(u, str) else (u["name"], int(u.get("rank", 0)))
-        if "fields" in block:
-            slot = "fields"
-        else:
-            slot = "velocity" if rank == 1 else "pressure"
+    for name, rank in unknowns:
+        slot = "fields" if "fields" in block else ("velocity" if rank == 1 else "pressure")
         if slot not in block:
             raise UFLRefusal("finite_element has no %s for the unknown %s" % (slot, name))
         space = resolve(block[slot], "finite_element.%s" % slot)
         out.append({"unknown": name, "rank": rank, "family": space["family"], "order": space["order"]})
     return out
+
+
+def finite_elements(doc: Dict[str, Any], discretization: Optional[str] = None,
+                    subproblem: Optional[str] = None) -> List[Dict[str, Any]]:
+    """``[{unknown, rank, family, order}]`` in the order of the unknowns: what the discretization's (or the named
+    sub-problem's) ``finite_element`` says each unknown lives in (``fields`` for all, or ``velocity`` for the vector
+    unknown and ``pressure`` for a scalar one)."""
+    entry = _discretization(doc, discretization)
+    if subproblem is not None:
+        sub = _subproblem(doc, entry, subproblem)
+        unknowns = [(n, 0 if comps == [n] else 1) for n, comps in sub["unknowns"].items()]
+        return _unknowns_of_block(unknowns, sub.get("finite_element"), "sub-problem %s" % subproblem)
+    unknowns = []
+    for u in doc["model"]["strong_form"]["unknowns"]:
+        unknowns.append((u, 0) if isinstance(u, str) else (u["name"], int(u.get("rank", 0))))
+    return _unknowns_of_block(unknowns, (entry or {}).get("finite_element"), "the discretization")
 
 
 class UFLForms:
@@ -430,6 +466,10 @@ class UFLForms:
     components: Dict[str, Any]
     #: Dirichlet data: ``{component, unknown, path, tags|where, value, code}``; ``path`` indexes ``V.sub``
     dirichlet: List[Dict[str, Any]]
+    #: weakly imposed (Nitsche) Dirichlet conditions, already in ``F``: ``{component, unknown, region, tags|where, form,
+    #: sigma, penalty (the constant in penalty/h as stated or Proteus's own), penalty_factor (the degree's), scaled_by_diffusion (the penalty
+    #: carries ``max_a``: a problem without advection), path, value, code}``
+    weak: List[Dict[str, Any]]
     #: per component: UFL expressions of x (and t) and their numpy code
     initial: Dict[str, Dict[str, Any]]
     exact: Dict[str, Dict[str, Any]]
@@ -441,15 +481,277 @@ class UFLForms:
     stabilization: Dict[str, Any]
     tau: Dict[str, Any]
     elements: List[Dict[str, Any]]
+    #: a sub-problem's form: its name; ``known`` is each field it reads (the other sub-problems') as UFL (what was
+    #: passed, or a Coefficient on a Lagrange P1 space made here); ``reads`` is its plain-data record of them (``at``,
+    #: ``via``, ``components``) and ``writes_back`` what it hands on: the driver's coupling, not UFL's
+    subproblem: Optional[str] = None
+    known: Dict[str, Any]
+    reads: Dict[str, Any]
+    writes_back: Optional[Any] = None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# the problem a form is made of: from the composed spec, or from one sub-problem's plain data
+# --------------------------------------------------------------------------------------------------------------
+
+
+class _Problem:
+    """What :func:`forms` needs of a problem, however it was read: its unknowns, the classified equations (sympy), the
+    conditions as data, the times and the element blocks."""
+
+    subproblem: Optional[str] = None
+    #: {known component name: (field, index or None)}, {field: rank}, the plain-data ``reads`` and ``writes_back``
+    known_components: Dict[str, Tuple[str, Optional[int]]]
+    known_fields: Dict[str, int]
+    reads: Dict[str, Any]
+    writes_back: Optional[Any] = None
+    #: symbols a discretization binds to the element size (``h``)
+    element_size: Tuple[str, ...] = ()
+    initial_values: List[Tuple[str, Any]]
+    initial_codes: Dict[str, str]
+    exact_values: Dict[str, Any]
+    dt_value: Optional[float] = None
+    up_to_constant: List[str]
+
+    def __init__(self):
+        self.known_components, self.known_fields, self.reads = {}, {}, {}
+        self.initial_values, self.initial_codes, self.exact_values, self.up_to_constant = [], {}, {}, []
+
+
+class _NumpyAsSympy:
+    """``numpy.<function>`` of the code the plain data holds (``ymf.symbolic.adr.to_code``), read back as sympy."""
+
+    pi, e, nan, inf = sympy.pi, sympy.E, sympy.nan, sympy.oo
+    sin, cos, tan, exp, log, sqrt = (staticmethod(f) for f in (sympy.sin, sympy.cos, sympy.tan, sympy.exp, sympy.log,
+                                                                sympy.sqrt))
+    arcsin, arccos, arctan, sinh, cosh, tanh = (staticmethod(f) for f in (sympy.asin, sympy.acos, sympy.atan,
+                                                                          sympy.sinh, sympy.cosh, sympy.tanh))
+    absolute = abs = staticmethod(sympy.Abs)
+    sign = staticmethod(sympy.sign)
+    arctan2 = staticmethod(sympy.atan2)
+    hypot = staticmethod(lambda a, b: sympy.sqrt(a ** 2 + b ** 2))
+    erf = staticmethod(sympy.erf)
+    maximum = staticmethod(lambda a, b: sympy.Max(a, b))
+    minimum = staticmethod(lambda a, b: sympy.Min(a, b))
+    less = staticmethod(lambda a, b: sympy.Lt(a, b))
+    less_equal = staticmethod(lambda a, b: sympy.Le(a, b))
+    greater = staticmethod(lambda a, b: sympy.Gt(a, b))
+    greater_equal = staticmethod(lambda a, b: sympy.Ge(a, b))
+    equal = staticmethod(lambda a, b: sympy.Eq(a, b))
+    not_equal = staticmethod(lambda a, b: sympy.Ne(a, b))
+    logical_and = staticmethod(lambda *a: sympy.And(*a))
+    logical_or = staticmethod(lambda *a: sympy.Or(*a))
+    logical_not = staticmethod(lambda a: sympy.Not(a))
+
+    @staticmethod
+    def select(conditions, values, default=0):
+        pieces = [(v, c) for c, v in zip(conditions, values)]
+        if not pieces or pieces[-1][1] is not True:
+            pieces.append((default, True))
+        return sympy.Piecewise(*pieces)
+
+    @staticmethod
+    def where(condition, a, b):
+        return sympy.Piecewise((a, condition), (b, True))
+
+
+class _Names(dict):
+    """The names of a code string: a symbol of its own for every one not given."""
+
+    def __missing__(self, name):
+        symbol = sympy.Symbol(name, real=True)
+        self[name] = symbol
+        return symbol
+
+
+def _read_code(text, where: str):
+    """A plain-data code string (numpy over ``x y z t``, the component names and ``grad_<field>_<axis>``) as sympy."""
+    names = _Names(numpy=_NumpyAsSympy, abs=sympy.Abs, min=sympy.Min, max=sympy.Max)
+    try:
+        return sympy.sympify(eval(str(text), {"__builtins__": {}}, names))             # noqa: S307 (ymf's own code)
+    except (AttributeError, TypeError, SyntaxError, NameError) as exc:
+        raise UFLRefusal("%s: the code %r has no UFL spelling here (%s)" % (where, text, exc)) from exc
+
+
+def _subproblem(doc: Dict[str, Any], entry: Optional[Dict[str, Any]], name: str) -> Dict[str, Any]:
+    from ymf.symbolic.split import split_problem
+    if entry is None or not entry.get("subproblems"):
+        raise UFLRefusal("subproblem=%r: the discretization is not split into sub-problems" % name)
+    data = split_problem(doc, entry["name"])
+    for sub in data["subproblems"]:
+        if sub["name"] == name:
+            sub["_data"] = data
+            return sub
+    raise UFLRefusal("no sub-problem named %r (have %s)" % (name, ", ".join(s["name"] for s in data["subproblems"])))
+
+
+def _equation_from_data(entry: Dict[str, Any], dim: int, where: str):
+    """A classified equation (``ymf.symbolic.adr.Equation``) from one equation of a plain-data ``adr``."""
+    from ymf.symbolic.adr import Equation
+    eq = Equation(dim)
+    if "mass" in entry:
+        eq.mass = _read_code(entry["mass"]["m"], where + " mass")
+    if "advection" in entry:
+        eq.advection = [_read_code(f, where + " advection") for f in entry["advection"]["f"]]
+    for phi, d in (entry.get("diffusion") or {}).items():
+        tensor = sympy.zeros(dim, dim)
+        for row in range(dim):
+            for slot in range(d["rowptr"][row], d["rowptr"][row + 1]):
+                tensor[row, d["colind"][slot]] = _read_code(d["a"][slot], where + " diffusion")
+        eq.diffusion[phi] = tensor
+        if "potential" in d:
+            eq.potential[phi] = _read_code(d["potential"]["phi"], where + " potential")
+    if "reaction" in entry:
+        eq.reaction = _read_code(entry["reaction"]["r"], where + " reaction")
+    if "hamiltonian" in entry:
+        eq.hamiltonian = _read_code(entry["hamiltonian"]["H"], where + " Hamiltonian")
+    return eq
+
+
+def _whole_problem(doc, entry, stabilization) -> _Problem:
+    from ymf.symbolic.problem import _posed, adr_problem
+    P = _Problem()
+    plain = adr_problem(doc)            # the time interval, the constants' nullspace, the checks of the conditions
+    strong, box, region, ranks, coefficients, sp, residuals = _posed(doc)
+    P.dim, P.ranks, P.space, P.strong = sp.dim, ranks, sp, strong
+    P.components = list(sp.components)
+    P.symbols = dict(zip(sp.components, sp.component_symbols))
+    P.stab = _stabilization(doc, entry, stabilization)
+    P.time = plain["time"]
+    P.up_to_constant = list(plain.get("up_to_constant") or [])
+    detail = (entry or {}).get("discretization")
+    detail = detail if isinstance(detail, dict) else {}
+    P.time_word = detail.get("time_integration")
+    P.dt_value = float(detail["dt"]) if detail.get("dt") is not None else None
+    P.eqs = [classify(r, sp, where="equation for %s" % c) for c, r in zip(sp.components, residuals)]
+    P.elements_block = (entry or {}).get("finite_element")
+    unknowns = [(u, 0) if isinstance(u, str) else (u["name"], int(u.get("rank", 0)))
+                for u in doc["model"]["strong_form"]["unknowns"]]
+    P.unknown_ranks = unknowns
+    P.conditions = _whole_conditions(doc, strong, sp, ranks, P.dim)
+    for ic in strong.get("initial_conditions") or []:
+        value = parse_expression(ic["formula"], sp) if ic.get("formula") is not None else _number(ic.get("value"))
+        P.initial_values.append((ic["field"], value))
+    from ymf.symbolic.notation import NotationError, Parser
+    for item in (doc.get("solution_paths") or {}).get("analytical") or []:
+        try:
+            values = Parser(sp).assignments(item["solution"]["formula"], ranks)
+        except NotationError as exc:
+            raise SymbolicError("analytical solution %s: %s" % (item["name"], exc)) from exc
+        P.exact_values = dict(values)
+        break
+    return P
+
+
+def _split_problem(doc, entry, name, stabilization) -> _Problem:
+    sub = _subproblem(doc, entry, name)
+    data = sub["_data"]
+    where = "sub-problem %s" % name
+    if sub.get("classified") is False:
+        raise UFLRefusal("%s has no equation to emit a form of: %s" % (where, sub.get("why", "it is not classified")))
+    P = _Problem()
+    P.subproblem = name
+    P.dim = data["dim"]
+    adr = sub["adr"]
+    P.components = list(adr["components"])
+    P.symbols = {c: sympy.Symbol(c, real=True) for c in P.components}
+    P.unknown_ranks = [(n, 0 if comps == [n] else 1) for n, comps in sub["unknowns"].items()]
+    P.ranks = dict(P.unknown_ranks)
+    P.space = type("SplitSpace", (), {"components": P.components, "component_symbols": [P.symbols[c] for c in P.components],
+                                      "dim": P.dim})()
+    P.eqs = [_equation_from_data(e, P.dim, "%s, equation for %s" % (where, e["component"]))
+             for e in adr["equations"]]
+    P.time = data.get("time")
+    P.time_word = sub.get("time_integration")
+    P.elements_block = sub.get("finite_element")
+    block = sub.get("stabilization")
+    P.stab = {"method": "none"} if block is None else _checked_method(block)
+    P.writes_back = sub.get("writes_back")
+    P.reads = sub.get("reads") or {}
+    P.element_size = tuple(n for n, meaning in (data.get("bound") or {}).items() if meaning == "element_size")
+    for key, read in P.reads.items():
+        comps = list(read.get("components") or [])
+        if not comps:
+            continue
+        if comps == [key] or (len(comps) == 1 and comps[0] != "%s_0" % key):
+            P.known_fields[comps[0]] = 0
+            P.known_components[comps[0]] = (comps[0], None)
+        else:
+            P.known_fields[key] = 1
+            for i, c in enumerate(comps):
+                P.known_components[c] = (key, i)
+    for c, code in (data.get("initial") or {}).items():
+        if c in P.components:
+            P.initial_codes[c] = code
+    for c, code in (sub.get("initial") or {}).items():
+        if c in P.components:
+            P.initial_codes[c] = code
+    P.conditions = _sub_conditions(sub, P)
+    P.up_to_constant = _sub_up_to_constant(P)
+    # the spec's exact solution, for the unknowns this sub-problem solves
+    from ymf.symbolic.notation import NotationError, Parser
+    from ymf.symbolic.problem import _coefficients, _frame
+    strong, box, region, ranks, dim = _frame(doc)
+    model_space = Space(dim, ranks, _coefficients(strong.get("coefficients") or {}, dim, strict=False))
+    for item in (doc.get("solution_paths") or {}).get("analytical") or []:
+        try:
+            values = Parser(model_space).assignments(item["solution"]["formula"], ranks)
+        except NotationError as exc:
+            raise SymbolicError("analytical solution %s: %s" % (item["name"], exc)) from exc
+        P.exact_values = {k: v for k, v in values.items() if k in P.ranks}
+        break
+    return P
+
+
+def _sub_up_to_constant(P) -> List[str]:
+    """The scalar unknowns of a sub-problem fixed only up to a constant: none has a Dirichlet condition, and each enters
+    the equations through its gradient alone (``grad p`` of a momentum equation: an advective flux with a constant
+    ``df/dp``, the unknown nowhere else), as ``ymf.symbolic.problem`` finds it from the written residuals."""
+    fixed = {c for item in P.conditions if item["kind"] == "dirichlet" for c in item["values"]}
+    out = []
+    for name, rank in P.ranks.items():
+        if rank != 0 or name in fixed:
+            continue
+        symbol, appears, alone = P.symbols[name], False, True
+        for eq in P.eqs:
+            parts = [eq.mass, eq.reaction, eq.hamiltonian] + list(eq.potential.values())
+            parts += [e for tensor in eq.diffusion.values() for e in tensor]
+            if any(sympy.sympify(e).has(symbol) for e in parts) or name in eq.diffusion:
+                alone = False
+            for f in eq.advection:
+                slope = sympy.diff(f, symbol)
+                if slope == 0:
+                    continue
+                if not slope.is_number or sympy.simplify(f - slope * symbol).has(symbol):
+                    alone = False
+                appears = True
+        if alone and appears:
+            out.append(name)
+    return out
 
 
 # --------------------------------------------------------------------------------------------------------------
 # the forms
 # --------------------------------------------------------------------------------------------------------------
 
+#: the adjoint consistency term's sign by ``form`` (SIPG, NIPG, IIPG); ``proteus.ADRProblem.WEAK_FORMS``
+WEAK_SIGMA = {"symmetric": 1.0, "nonsymmetric": -1.0, "incomplete": 0.0}
+#: the penalty constant of Proteus's exterior flux of each form when the spec states none, by whether the system has
+#: advection (``Advection_DiagonalUpwind_Diffusion_*IPG_exterior``) or not (``Diffusion_*IPG_exterior``, which keep
+#: ``NF_base.penalty_constant``); ``NumericalFlux``
+WEAK_DEFAULT_PENALTY = {False: {"symmetric": 2.0, "nonsymmetric": 2.0, "incomplete": 2.0},
+                        True: {"symmetric": 100.0, "nonsymmetric": 10.0, "incomplete": 2.0}}
 
-def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=None, space=None, u=None, u_n=None,
-          w=None, ds=None, dx=None, t=None, t_n=None, dt=None, stabilization: Any = None) -> UFLForms:
+
+def _penalty_degree_factor(degree: int) -> float:
+    """``NF_base.penaltyOrderFactor`` for a continuous space of degree ``degree``: 1 up to 2, ``p**2`` above."""
+    return float(degree) ** 2 if degree > 2 else 1.0
+
+
+def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, subproblem: Optional[str] = None,
+          known: Optional[Dict[str, Any]] = None, domain=None, space=None, u=None, u_n=None, w=None, ds=None,
+          dx=None, t=None, t_n=None, dt=None, stabilization: Any = None,
+          weak_upwind: str = "lax_friedrichs") -> UFLForms:
     """The UFL residual and Jacobian of a composed spec's ADR system, in the named discretization's element.
 
     ``discretization`` names an entry of ``solution_paths.discretizations`` (the first if None). Without ``domain``
@@ -459,26 +761,36 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     ``Function`` s); ``ds`` and ``dx`` are the measures (``ds`` with the facet tags as ``subdomain_data``); ``t``, ``t_n`` and ``dt``
     take the time level, the previous one and the step as the solver's own constants (dolfinx ``Constant`` s).
     ``stabilization`` overrides the spec's (a method word or a block).
+
+    ``subproblem`` names one sub-problem of a split discretization: its form is emitted from ``split_problem``'s plain
+    data, with every field it reads from the others a known field (UFL, ``known[field]``: a scalar field's name, a
+    vector field's name for its ``(f_0, f_1)``; made as a Coefficient on a Lagrange P1 space when not given). Which
+    sub-problem is solved when, what is lagged and what is written back is the driver's (see ``UFLForms.reads``).
+
+    ``weak_upwind`` chooses the advective boundary flux of a weakly imposed Dirichlet component: ``lax_friedrichs``
+    (the default: continuous, and Newton converges) or ``godunov`` (Proteus's exterior flux: a switch between the
+    interior and the boundary flux, whose Newton iteration cycles on a velocity-pressure system; see :func:`_nitsche`).
     """
+    if weak_upwind not in ("lax_friedrichs", "godunov"):
+        raise UFLRefusal("weak_upwind %r: lax_friedrichs or godunov" % (weak_upwind,))
     from ymf.conditions import expand
-    from ymf.symbolic.problem import _posed, adr_problem
 
     try:
         doc = expand(doc)
     except ValueError as exc:
         raise SymbolicError(str(exc)) from exc
     entry = _discretization(doc, discretization)
-    _refuse_what_is_not_a_form(entry, doc)
-    plain = adr_problem(doc)            # the time interval, the constants' nullspace, the checks of the conditions
-    strong, box, region, ranks, coefficients, sp, residuals = _posed(doc)
-    dim = sp.dim
-    stab = _stabilization(doc, entry, stabilization)
-    time_word = ((entry or {}).get("discretization") or {}).get("time_integration") \
-        if isinstance((entry or {}).get("discretization"), dict) else None
-    if plain["time"] is not None and time_word not in (None, "backward_euler"):
+    _refuse_what_is_not_a_form(entry, doc, subproblem)
+    P = _whole_problem(doc, entry, stabilization) if subproblem is None else \
+        _split_problem(doc, entry, subproblem, stabilization)
+    if stabilization is not None and subproblem is not None:
+        from ymf.stabilization import resolve
+        P.stab = _checked_method(resolve(stabilization, "stabilization"))
+    dim, stab, sp = P.dim, P.stab, P.space
+    if P.time is not None and P.time_word not in (None, "backward_euler"):
         raise UFLRefusal("time_integration %s: forms are emitted for backward Euler (an explicit Runge-Kutta or a "
-                         "multistep method is the driver's)" % time_word)
-    elements = finite_elements(doc, discretization) if (space is None) else []
+                         "multistep method is the driver's)" % P.time_word)
+    elements = _unknowns_of_block(P.unknown_ranks, P.elements_block, "the discretization") if space is None else []
 
     # ---- the UFL setting ------------------------------------------------------------------------------------
     if space is not None:
@@ -503,7 +815,8 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     dt = dt if dt is not None else ufl.Constant(domain)
     x = ufl.SpatialCoordinate(domain)
 
-    names = list(ranks)
+    names = list(P.ranks)
+    ranks = P.ranks
     n_unknowns = len(names)
 
     def pieces(function):
@@ -522,19 +835,51 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     comps_u, fields_u = pieces(u)
     comps_old, _ = pieces(u_n)
     comps_w, _ = pieces(w)
-    now = _Scope(x, t, comps_u)
-    old = _Scope(x, t_n, comps_old)
     unknowns = {name: ([name] if ranks[name] == 0 else ["%s_%d" % (name, i) for i in range(dim)]) for name in names}
 
+    # the fields a sub-problem reads (known: Coefficients or what the driver passes), the element size, and every
+    # component's gradient by the name the plain data gives it
+    known_out: Dict[str, Any] = {}
+    extra: Dict[str, Any] = {}
+    if P.known_fields:
+        known = dict(known or {})
+        stray = sorted(set(known) - set(P.known_fields))
+        if stray:
+            raise UFLRefusal("known fields %s: sub-problem %s reads %s" % (", ".join(stray), P.subproblem,
+                                                                          ", ".join(sorted(P.known_fields))))
+        for field, rank in P.known_fields.items():
+            if field not in known:
+                known[field] = ufl.Coefficient(ufl.FunctionSpace(domain, _element(cell, "CG", 1, (dim,) if rank else ())))
+            known_out[field] = known[field]
+        for comp, (field, index) in P.known_components.items():
+            extra[comp] = known[field] if index is None else known[field][index]
+    elif known:
+        raise UFLRefusal("known fields %s: the form of a whole discretization reads none (name a sub-problem)"
+                         % ", ".join(sorted(known)))
+    for name in P.element_size:
+        extra[name] = ufl.CellDiameter(domain)
+
+    def scope_of(comps, time):
+        table = dict(comps)
+        table.update(extra)
+        for c, v in list(table.items()):
+            if c in P.symbols or c in P.known_components:
+                for k in range(dim):
+                    table["grad_%s_%d" % (c, k)] = ufl.grad(v)[k]
+        return _Scope(x, time, table)
+
+    now = scope_of(comps_u, t)
+    old = scope_of(comps_old, t_n)
+
     # ---- the classification ---------------------------------------------------------------------------------
-    time = plain["time"]
+    time = P.time
     transient = time is not None
-    eqs = [classify(r, sp, where="equation for %s" % c) for c, r in zip(sp.components, residuals)]
-    for c, eq in zip(sp.components, eqs):
+    eqs = P.eqs
+    for c, eq in zip(P.components, eqs):
         if eq.hamiltonian != 0 and stab["method"] in ("SUPG", "ASGS"):
             raise UFLRefusal("equation for %s: %s with a Hamiltonian term (%s): Proteus's adjoint of it is not "
                              "wired up either" % (c, stab["method"], eq.hamiltonian))
-    syms = dict(zip(sp.components, sp.component_symbols))
+    syms = P.symbols
 
     def flux(eq, scope):
         """f - a grad(phi): the list of UFL entries, j = 0..dim-1."""
@@ -554,7 +899,7 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     # ---- Galerkin ---------------------------------------------------------------------------------------------
     n = ufl.FacetNormal(domain)
     F = 0
-    for c, eq in zip(sp.components, eqs):
+    for c, eq in zip(P.components, eqs):
         wc = comps_w[c]
         if transient and eq.mass != 0:
             F += ((to_ufl(eq.mass, now) - to_ufl(eq.mass, old)) / dt) * wc * dx
@@ -568,22 +913,15 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
             F += dot([to_ufl(a, now) if a != 0 else 0.0 for a in eq.advection], n) * wc * ds
 
     # ---- boundary data ----------------------------------------------------------------------------------------
-    dirichlet, bnd = _conditions(doc, strong, sp, ranks, names, dim, now, comps_w, unknowns, ds, n, F)
-    F = bnd
+    dirichlet, weak, F = _emit_conditions(P, names, now, comps_u, comps_w, element, ds, n, F, domain, flux, weak_upwind)
     initial = {}
-    for ic in strong.get("initial_conditions") or []:
-        value = parse_expression(ic["formula"], sp) if ic.get("formula") is not None else _number(ic.get("value"))
-        initial.update(_given(value, ic["field"], ranks, dim, sp, now))
+    for field, value in P.initial_values:
+        initial.update(_given(value, field, ranks, dim, sp, now))
+    for comp, code in P.initial_codes.items():
+        initial[comp] = {"ufl": to_ufl(_read_code(code, "initial value of %s" % comp), scope_of({}, t)), "code": code}
     exact = {}
-    from ymf.symbolic.notation import NotationError, Parser
-    for item in (doc.get("solution_paths") or {}).get("analytical") or []:
-        try:
-            values = Parser(sp).assignments(item["solution"]["formula"], ranks)
-        except NotationError as exc:
-            raise SymbolicError("analytical solution %s: %s" % (item["name"], exc)) from exc
-        for name, value in values.items():
-            exact.update(_given(value, name, ranks, dim, sp, now))
-        break
+    for name, value in P.exact_values.items():
+        exact.update(_given(value, name, ranks, dim, sp, now))
 
     # ---- residual stabilization ---------------------------------------------------------------------------------
     F_galerkin = F
@@ -599,12 +937,12 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, domain=N
     result.F, result.F_galerkin = F, F_galerkin
     result.J = ufl.derivative(F, u)
     result.unknowns, result.components = unknowns, comps_u
-    result.dirichlet, result.initial, result.exact = dirichlet, initial, exact
+    result.dirichlet, result.weak, result.initial, result.exact = dirichlet, weak, initial, exact
     result.time = list(time) if time else None
-    step = (entry or {}).get("discretization") or {}
-    result.dt_value = float(step["dt"]) if isinstance(step, dict) and step.get("dt") is not None else None
-    result.up_to_constant = list(plain.get("up_to_constant") or [])
+    result.dt_value = P.dt_value
+    result.up_to_constant = list(P.up_to_constant)
     result.stabilization, result.tau, result.elements = stab, tau, elements
+    result.subproblem, result.known, result.reads, result.writes_back = P.subproblem, known_out, P.reads, P.writes_back
     return result
 
 
@@ -625,43 +963,53 @@ def _given(value, name, ranks, dim, space, scope) -> Dict[str, Dict[str, Any]]:
     return {"%s_%d" % (name, i): {"ufl": to_ufl(entries[i], here), "code": to_code(entries[i])} for i in range(dim)}
 
 
-def _conditions(doc, strong, sp, ranks, names, dim, now, comps_w, unknowns, ds, n, F):
-    """Dirichlet data, and ``F`` plus the boundary integrals of the Neumann and Robin conditions."""
-    from ymf.conditions import AXES, parts as claimed_parts
+# --------------------------------------------------------------------------------------------------------------
+# boundary conditions: read as data (from the spec, or a sub-problem's plain data), then emitted
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _check_emittable(bc, where):
+    from ymf.conditions import AXES
+    restricted = [k for k in ("component", "only", "trace", "part")
+                  if bc.get(k) is not None and not (k == "component" and bc[k] in AXES)]
+    if restricted:
+        raise UFLRefusal("boundary condition on %s: a %s restriction of a %s condition is not emitted"
+                         % (where, restricted[0], bc["type"]))
+    if bc.get("excluding"):
+        raise UFLRefusal("boundary condition on %s: a condition on the region less the parts other conditions claim is "
+                         "not emitted" % where)
+    if bc["type"] not in ("dirichlet", "neumann", "robin"):
+        raise UFLRefusal("boundary condition on %s: %s has no form here (only dirichlet, neumann and robin; "
+                         "periodic pairing is the mesh's)" % (where, bc["type"]))
+
+
+def _whole_conditions(doc, strong, sp, ranks, dim) -> List[Dict[str, Any]]:
+    """The conditions of the composed spec as ``{kind, region, selector, unknown, values|robin, imposed, penalty,
+    form}``, the values still sympy."""
+    from ymf.conditions import AXES
     from ymf.normalize import boundary_conditions
-    from ymf.symbolic.problem import _selector, _where
+    from ymf.symbolic.problem import _selector
     regions = {r["name"]: r for r in strong.get("boundary_regions", [])}
     domain = strong["domain"]
     try:
         conditions = boundary_conditions(strong)
     except ValueError as exc:
         raise SymbolicError(str(exc)) from exc
-    claimed = claimed_parts(conditions)       # noqa: F841 (kept for the check the restriction below makes)
-    dirichlet: List[Dict[str, Any]] = []
-    scalar = _Scope(now.x, now.t, {})
+    items: List[Dict[str, Any]] = []
     for bc in conditions:
-        if bc["type"] not in ("dirichlet", "neumann", "robin"):
-            raise UFLRefusal("boundary condition on %s: %s has no form here (only dirichlet, neumann and robin; "
-                             "periodic pairing is the mesh's)" % (bc["region"], bc["type"]))
-        restricted = [k for k in ("component", "only", "trace", "part")
-                      if bc.get(k) is not None and not (k == "component" and bc[k] in AXES)]
-        if restricted:
-            raise UFLRefusal("boundary condition on %s: a %s restriction of a %s condition is not emitted"
-                             % (bc["region"], restricted[0], bc["type"]))
-        if bc.get("imposed") == "weak":
-            raise UFLRefusal("boundary condition on %s: a weakly imposed (Nitsche) Dirichlet condition is not emitted "
-                             "yet" % bc["region"])
+        _check_emittable(bc, bc["region"])
         name = bc["variable"]
         if name not in ranks:
             raise SymbolicError("boundary condition on %s: %s is not an unknown" % (bc["region"], name))
         if bc["region"] not in regions:
             raise SymbolicError("boundary condition: no boundary region named %r" % bc["region"])
-        region = regions[bc["region"]]
-        selector = _selector(region, domain, sp)
+        selector = _selector(regions[bc["region"]], domain, sp)
         axis = AXES.get(bc.get("component"))
         if bc.get("series") is not None:
             raise UFLRefusal("boundary condition on %s: a tabulated series is data a driver interpolates, not a "
                              "UFL expression" % bc["region"])
+        item = {"kind": bc["type"], "region": bc["region"], "selector": selector, "unknown": name,
+                "imposed": bc.get("imposed"), "penalty": bc.get("penalty"), "form": bc.get("form")}
         if bc["type"] == "robin":
             if ranks[name] != 0:
                 raise SymbolicError("robin condition on %s: %s is a vector; give one per component" % (bc["region"], name))
@@ -670,8 +1018,8 @@ def _conditions(doc, strong, sp, ranks, names, dim, now, comps_w, unknowns, ds, 
             if sympy.sympify(beta) == 0:
                 raise SymbolicError("robin condition on %s: beta = 0 is a dirichlet condition" % bc["region"])
             g = parse_expression(bc["formula"], sp) if bc.get("formula") is not None else _number(bc["value"])
-            q_n = (to_ufl(g, scalar) - to_ufl(alpha, scalar) * now.components[name]) / to_ufl(beta, scalar)
-            F += q_n * comps_w[name] * _measure(ds, selector, bc["region"])
+            item["robin"] = (alpha, beta, g)
+            items.append(item)
             continue
         if bc.get("formula") is not None:
             value = parse_expression(bc["formula"], sp)
@@ -684,23 +1032,204 @@ def _conditions(doc, strong, sp, ranks, names, dim, now, comps_w, unknowns, ds, 
         if axis is not None:
             if ranks[name] == 0 or axis >= dim:
                 raise SymbolicError("boundary condition on %s: no %s component of %s" % (bc["region"], bc["component"], name))
-            by_component = {"%s_%d" % (name, axis): value}
+            item["values"] = {"%s_%d" % (name, axis): value}
         elif ranks[name] == 0:
-            by_component = {name: value}
+            item["values"] = {name: value}
         else:
             if not isinstance(value, sympy.MatrixBase) or value.shape != (dim, 1):
                 raise SymbolicError("boundary condition on %s: %s is a %d-vector; give it as (a, b%s)"
                                     % (bc["region"], name, dim, ", c" if dim == 3 else ""))
-            by_component = {"%s_%d" % (name, i): value[i] for i in range(dim)}
-        for component, v in by_component.items():
-            if bc["type"] == "neumann":
-                F += to_ufl(v, scalar) * comps_w[component] * _measure(ds, selector, bc["region"])
-            else:
+            item["values"] = {"%s_%d" % (name, i): value[i] for i in range(dim)}
+        items.append(item)
+    return items
+
+
+def _sub_conditions(sub, P) -> List[Dict[str, Any]]:
+    """The conditions of one sub-problem's plain data in the same form as :func:`_whole_conditions`'."""
+    where = "sub-problem %s" % sub["name"]
+    items: List[Dict[str, Any]] = []
+    for bc in sub.get("boundary_conditions") or []:
+        here = "%s on %s" % (bc["type"], bc["region"])
+        if bc.get("trace") is not None:
+            raise UFLRefusal(
+                "%s, boundary condition %s: its value is the trace of %s via sub-problem %s: what another sub-problem "
+                "holds on the boundary is the coupling, which is the driver's (pass the value as a known field)"
+                % (where, here, bc["trace"].get("of"), bc["trace"].get("via")))
+        if bc.get("sign") is not None or bc.get("indicator") is not None:
+            raise UFLRefusal("%s, boundary condition %s: a condition on the sign of a level set (a phase indicator no "
+                             "sub-problem carries) is not a value UFL can impose" % (where, here))
+        _check_emittable(bc, here)
+        if bc.get("series") is not None:
+            raise UFLRefusal("%s, boundary condition %s: a tabulated series is data a driver interpolates, not a "
+                             "UFL expression" % (where, here))
+        name = bc.get("carried_by") or bc["variable"]
+        if name not in P.ranks:
+            raise SymbolicError("%s, boundary condition %s: %s is not an unknown of the sub-problem" % (where, here, name))
+        selector = {"flags": bc["flags"]} if bc.get("flags") is not None else {"where": bc.get("where")}
+        item = {"kind": bc["type"], "region": bc["region"], "selector": selector, "unknown": name,
+                "imposed": bc.get("kind") if bc.get("kind") in ("strong", "weak") else None,
+                "penalty": bc.get("penalty"), "form": bc.get("form")}
+        if bc["type"] == "robin":
+            item["robin"] = tuple(_read_code(bc[k], "%s, robin %s" % (where, k)) for k in ("alpha", "beta", "g"))
+            items.append(item)
+            continue
+        comps = list(bc["components"])
+        value = bc.get("value")
+        if value is None:
+            raise SymbolicError("%s, boundary condition %s: give value or formula" % (where, here))
+        if isinstance(value, dict):
+            item["values"] = {c: _read_code(v, "%s, %s" % (where, here)) for c, v in value.items()}
+        else:
+            item["values"] = {c: _read_code(value, "%s, %s" % (where, here)) for c in comps}
+        items.append(item)
+    return items
+
+
+def _facet_size(domain, dim, where):
+    if dim == 1:
+        raise UFLRefusal("%s: a facet of a one-dimensional cell is a point, with no size for penalty/h" % where)
+    return ufl.FacetArea(domain) if dim == 2 else ufl.MaxFacetEdgeLength(domain)
+
+
+def _emit_conditions(P, names, now, comps_u, comps_w, element, ds, n, F, domain, flux, upwind):
+    """Dirichlet data (strong), the weak (Nitsche) Dirichlet terms, and ``F`` plus the boundary integrals of the
+    Neumann and Robin conditions."""
+    dim, ranks = P.dim, P.ranks
+    scalar = _Scope(now.x, now.t, {})
+    scalar.components.update({k: v for k, v in now.components.items() if k == "h" or k in P.element_size})
+    dirichlet: List[Dict[str, Any]] = []
+    weak: List[Dict[str, Any]] = []
+    for item in P.conditions:
+        region, selector = item["region"], item["selector"]
+        name = item["unknown"]
+        if item["kind"] == "robin":
+            alpha, beta, g = item["robin"]
+            q_n = (to_ufl(g, scalar) - to_ufl(alpha, scalar) * now.components[name]) / to_ufl(beta, scalar)
+            F += q_n * comps_w[name] * _measure(ds, selector, region)
+            continue
+        for component, v in item["values"].items():
+            if item["kind"] == "neumann":
+                F += to_ufl(v, scalar) * comps_w[component] * _measure(ds, selector, region)
+            elif item["imposed"] != "weak":
                 dirichlet.append(dict(
                     component=component, unknown=name, path=_path(names, name, ranks, component, dim),
-                    region=bc["region"], tags=selector.get("flags"), where=selector.get("where"),
+                    region=region, tags=selector.get("flags"), where=selector.get("where"),
                     value=to_ufl(v, scalar), code=to_code(v)))
-    return dirichlet, F
+        if item["kind"] == "dirichlet" and item["imposed"] == "weak":
+            F = _nitsche(P, item, now, comps_u, comps_w, element, ds, n, F, domain, scalar, weak, upwind)
+    return dirichlet, weak, F
+
+
+def _nitsche(P, item, now, comps_u, comps_w, element, ds, n, F, domain, scalar, weak, upwind):
+    """Add the weakly imposed Dirichlet condition of ``item`` to ``F``, as Proteus's exterior flux of the same ``form``
+    and ``penalty`` does (``NumericalFlux.*IPG_exterior``), for every equation ``i`` and potential component ``k`` of
+    it that the condition sets::
+
+        + ((-a grad phi(u)).n + pen max_a (u_k - g_k)) w_i ds           consistency and penalty
+        - sigma (u_k - g_k) (a grad w_i).n ds                            adjoint consistency (SIPG +1, NIPG -1, IIPG 0)
+        pen = factor C / h_f,   max_a = max(0, entries of a)  (1 if any equation advects: the advective exterior fluxes
+        do not scale the penalty by ``a``),   x max(1, dphi/du at g) for a nonlinear potential
+
+    ``h_f`` is the facet's diameter (length in 2D, longest edge in 3D), ``C`` the stated penalty or the exterior
+    flux's own, ``factor`` ``p**2`` for a continuous space of degree ``p > 2`` (``NF_base.penaltyOrderFactor``). An
+    equation whose own component is set also takes an upwind advective flux in place of the interior one the Galerkin
+    form has there: Proteus's exterior flux is Godunov's (the interior flux where the speeds ``df_ii.n`` of the interior
+    and the boundary state are both outgoing, the flux of ``g`` where both are incoming, the sign of the shock speed
+    between: ``weak_upwind="godunov"``), a switch whose Newton iteration cycles on Kovasznay Taylor-Hood (failed at
+    32 cells with the stated penalty 10, and at 16 and 32 with the penalty scaled by ``a``, with or without backtracking, L2 and
+    critical-point line searches; it converged at the other meshes of 8..64); the default is the local Lax-Friedrichs flux
+    ``(f(u) + f(g)).n/2 - max(|df_ii(u).n|, |df_ii(g).n|) (g - u)/2``, which is the same upwind flux for linear
+    advection (``f = a u``: ``f(u).n`` outflow, ``f(g).n`` inflow), continuous, and converges. An unknown set weakly
+    that another equation's advective flux carries (the velocity in the continuity equation's flux) takes the
+    boundary value there too (the adjoint term of the pressure-velocity coupling), with the sign of the form."""
+    dim, region, selector = P.dim, item["region"], item["selector"]
+    where = "weak Dirichlet condition on %s" % region
+    form = item.get("form") or "symmetric"
+    sigma = WEAK_SIGMA[form]
+    if _has_dg(element):
+        raise UFLRefusal("%s: a discontinuous space imposes Dirichlet data through its numerical flux's own penalty "
+                         "and form, which this does not emit" % where)
+    stated = item.get("penalty")
+    advective = any(any(a != 0 for a in eq.advection) for eq in P.eqs)
+    constant = float(stated) if stated is not None else WEAK_DEFAULT_PENALTY[advective][form]
+    factor = _penalty_degree_factor(int(element.embedded_superdegree))
+    dsr = _measure(ds, selector, region)
+    h_f = _facet_size(domain, dim, where)
+    pen = factor * constant / h_f
+    gvals = {c: to_ufl(v, scalar) for c, v in item["values"].items()}
+    bc_table = dict(now.components)
+    bc_table.update(gvals)
+    bc_scope = _Scope(now.x, now.t, bc_table)
+    syms = P.symbols
+    for ci, eq in zip(P.components, P.eqs):
+        wi = comps_w[ci]
+        if ci in gvals and any(a != 0 for a in eq.advection):
+            F += _upwind_correction(eq, syms[ci], dim, now, bc_scope, comps_u[ci], gvals[ci], wi, n, dsr, upwind)
+        for ck in gvals:
+            # an unknown set weakly that another equation's advective flux carries (the velocity in the continuity
+            # equation's flux v): its adjoint term takes the boundary value in place of the interior one
+            if ck != ci and sigma != 0.0 and any(sympy.diff(a, syms[ck]) != 0 for a in eq.advection):
+                slope = [to_ufl(sympy.diff(a, syms[ck]), now) if sympy.diff(a, syms[ck]) != 0 else 0.0
+                         for a in eq.advection]
+                F += -sigma * (comps_u[ck] - gvals[ck]) * sum(slope[j] * n[j] for j in range(dim)) * wi * dsr
+        for ck, tensor in eq.diffusion.items():
+            if ck not in gvals:
+                continue
+            potential = eq.potential.get(ck, syms[ck])
+            grad_phi = ufl.grad(to_ufl(potential, now))
+            a = [[to_ufl(tensor[j, k], now) if tensor[j, k] != 0 else 0.0 for k in range(dim)] for j in range(dim)]
+            qn = sum(a[j][k] * grad_phi[k] * n[j] for j in range(dim) for k in range(dim))
+            adjoint = sum(a[j][k] * n[k] * ufl.grad(wi)[j] for j in range(dim) for k in range(dim))
+            max_a = 0.0
+            for j in range(dim):
+                for k in range(dim):
+                    if tensor[j, k] != 0:
+                        max_a = ufl.max_value(max_a, a[j][k])
+            # a diffusion-only problem's exterior flux scales the penalty by max_a (``Diffusion_*IPG_exterior``:
+            # scale_penalty=1); the advective ones do not (``Advection_DiagonalUpwind_Diffusion_*IPG_exterior`` leave
+            # the wrapper's default scale_penalty=0), so there the penalty is the constant over h, whatever ``a`` is
+            scale = pen * max_a if not advective else pen
+            if ck in eq.potential:
+                scale = scale * ufl.max_value(1.0, to_ufl(sympy.diff(eq.potential[ck], syms[ck]), bc_scope))
+            jump = comps_u[ck] - gvals[ck]
+            F += (-qn * wi + scale * jump * wi) * dsr - sigma * jump * adjoint * dsr
+    for c, g in gvals.items():
+        weak.append(dict(component=c, unknown=item["unknown"], region=region, tags=selector.get("flags"),
+                         where=selector.get("where"), form=form, sigma=sigma, penalty=constant, penalty_factor=factor, scaled_by_diffusion=not advective,
+                         path=_path(list(P.ranks), item["unknown"], P.ranks, c, dim), value=g,
+                         code=to_code(item["values"][c])))
+    return F
+
+
+def _upwind_correction(eq, symbol, dim, now, bc_scope, u_c, g_c, w_c, n, dsr, upwind):
+    """``(flux - f(u).n) w ds``: Proteus's exterior advective flux (the Godunov flux between the interior state and the
+    boundary value) in place of the interior flux."""
+    def dot(a, b):
+        return sum(a[i] * b[i] for i in range(dim))
+
+    f_u = [to_ufl(a, now) if a != 0 else 0.0 for a in eq.advection]
+    f_g = [to_ufl(a, bc_scope) if a != 0 else 0.0 for a in eq.advection]
+    df_u = [to_ufl(sympy.diff(a, symbol), now) if a != 0 else 0.0 for a in eq.advection]
+    df_g = [to_ufl(sympy.diff(a, symbol), bc_scope) if a != 0 else 0.0 for a in eq.advection]
+    lf, rf, ls, rs = dot(f_u, n), dot(f_g, n), dot(df_u, n), dot(df_g, n)
+    if upwind == "lax_friedrichs":
+        out = 0.5 * (lf + rf) - 0.5 * ufl.max_value(abs(ls), abs(rs)) * (g_c - u_c)
+        return (out - lf) * w_c * dsr
+    u_jump, f_jump = g_c - u_c, rf - lf
+    shock = ufl.conditional(ufl.gt(abs(u_jump), abs(f_jump) * 1e-16), f_jump / ufl.conditional(
+        ufl.eq(u_jump, 0.0), 1.0, u_jump), 0.0)
+    out = ufl.conditional(
+        ufl.And(ufl.ge(ls, 0.0), ufl.ge(rs, 0.0)), lf,
+        ufl.conditional(ufl.And(ufl.le(ls, 0.0), ufl.le(rs, 0.0)), rf,
+                        ufl.conditional(ufl.And(ufl.ge(ls, 0.0), ufl.le(rs, 0.0)),
+                                        ufl.conditional(ufl.ge(shock, 0.0), lf, rf), 0.5 * (lf + rf))))
+    return (out - lf) * w_c * dsr
+
+
+def _has_dg(element) -> bool:
+    """Whether any unknown of the (mixed) element is discontinuous."""
+    parts = list(element.sub_elements) or [element]
+    return any(e.sobolev_space == L2 for e in parts)
 
 
 def _path(names, name, ranks, component, dim):

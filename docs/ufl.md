@@ -68,8 +68,48 @@ momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to 
 * `lagged: true` takes the advective velocity of tau from `u_n` (a steady problem's `u_n` is the previous iterate);
   `shock_capturing.lagged: true` takes the whole viscosity from `u_n`.
 
+`G = K^T K` is the metric of the reference simplex, which is not equilateral, so `tau: metric` depends on the order a solver
+numbers a cell's vertices (the same triangle listed in another order has another `G`): Pe 1000 SUPG P1 at 16 cells is
+2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake, and `tau: element_size`, which does not read `K`, agrees to four
+digits in dolfinx and Firedrake. Compare two solvers with `tau: element_size`, or expect differences of up to 10% in the
+error with the metric tau.
+
 A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
+
+## A split discretization
+
+`forms(doc, "split_th_galerkin", subproblem="tracer", known={"v": v_h})` emits one sub-problem of a discretization with
+`subproblems` (`ymf.symbolic.split_problem`): its own residual, taus, Dirichlet data and element blocks, as for an unsplit
+spec. A field the sub-problem reads from another (`reads`, a lag) is a *known field*: the UFL expression the driver passes
+(a `Function` holding the flow's velocity), else a `Coefficient` on a P1 space. `UFLForms.reads` and `writes_back` carry
+what the driver needs to run the sequence; the coupling itself (the order, the lags, the write-back, and a condition whose
+value is another sub-problem's boundary trace) is the driver's and is refused by name: a whole split discretization given
+to `forms` without `subproblem=` raises `UFLRefusal` naming the sub-problems, the lags and the write-backs.
+
+## A weakly imposed Dirichlet condition
+
+`imposed: weak` with `form` (`symmetric`, `nonsymmetric`, `incomplete`) and `penalty` is emitted as Nitsche terms, with the
+constants Proteus's exterior flux of the same spec uses (`NumericalFlux.*IPG_exterior`; `describe()` records them):
+
+```
+F_i += ((-a grad phi(u)).n + pen (u_k - g_k)) w_i ds  -  sigma (u_k - g_k) (a grad w_i).n ds        sigma = +1 / -1 / 0
+pen  = factor C / h_f [* max_a]     h_f = facet length (2D), longest facet edge (3D); no 1D
+```
+
+`C` is the stated penalty, or the flux's own: `2` for a diffusion-only problem (`Diffusion_*IPG_exterior`), and with
+advection `100` (symmetric), `10` (nonsymmetric), `2` (incomplete) (`Advection_DiagonalUpwind_Diffusion_*IPG_exterior`).
+`factor` is `p^2` for a continuous space of degree `p > 2`. `max_a` (the largest entry of the diffusion tensor, times
+`max(1, dphi/du at g)` for a nonlinear potential) scales the penalty of a diffusion-only problem only: the advective
+exterior fluxes leave `scale_penalty` at its default 0, so there the penalty is `C / h_f` whatever `a` is
+(`UFLForms.weak[...]["scaled_by_diffusion"]`). An equation whose own component is set also takes an upwind advective
+flux at the boundary in place of the interior one: the local Lax-Friedrichs flux
+`(f(u) + f(g)).n/2 - max(|df.n(u)|, |df.n(g)|)(g - u)/2` (the upwind flux for linear advection), or Proteus's Godunov flux
+(`weak_upwind="godunov"`), whose switch cycles Newton's iteration on Kovasznay Taylor-Hood. An unknown set weakly that
+another equation's advective flux carries (the velocity in the continuity equation) takes the boundary value there too.
+Dirichlet data that is weak is in `UFLForms.weak` (component, region, `form`, `sigma`, `penalty`, `penalty_factor`, UFL
+value and numpy code), not in `dirichlet`: a driver sets nothing, and starts Newton from the data's values
+(Kovasznay at Re = 40 does not converge from zero).
 
 ## What it refuses, and why
 
@@ -78,9 +118,10 @@ tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which chan
 | `entropy_viscosity`, `graph_viscosity_smoothness`, `graph_viscosity_entropy_residual` | algebraic methods on the matrix, not forms |
 | FCT (`scheme: graph_viscosity_convex_limiting`) | convex limiting is algebraic |
 | `regularize: {...: {by: exact_cut_cells}}` (`useExact`) | exact cut-cell quadrature is the solver's; UFL integrates a smooth function |
-| a discretization with `subproblems` | the coupling between split sub-problems is the driver's, not UFL (each sub-problem's own form is not emitted yet) |
+| a whole discretization with `subproblems` (no `subproblem=`) | the coupling between split sub-problems (sequence, lags, write-back) is the driver's, not UFL; each sub-problem's own form is emitted |
+| Dirichlet data that is another sub-problem's boundary trace | the trace is the driver's |
 | a `proteus_modules` entry naming an `mprans` kernel | a hand-written kernel is not generated from the spec |
-| `imposed: weak` (Nitsche) | not emitted yet |
+| `imposed: weak` on a discontinuous space, or with `only` | a DG numerical flux imposes Dirichlet data with its own penalty and form; a Nitsche term has no inflow/outflow restriction here |
 | `time_integration` other than `backward_euler` | `bdf2` and Runge-Kutta stepping are the driver's |
 | a boundary region chosen by a predicate under a neumann or robin condition | UFL integrates over tagged facets: give the region `tags` |
 
@@ -92,6 +133,8 @@ Each raises `UFLRefusal` (a `SymbolicError`) naming the thing.
 a steady advection-diffusion at a Peclet number of 1000 with SUPG (`tests/fixtures/ufl/adr_supg_pe1000.ymf`) and
 `kovasznay_flow` (Taylor-Hood; equal-order SUPG/PSPG), and a Poisson problem with Dirichlet, Neumann and Robin conditions by
 tag (`tests/fixtures/ufl/poisson_mixed_bc.ymf`), evaluates the taus at a given geometry against the formulas
-above, and refuses each case of the last table. It runs under `fenics-ufl` 2024.2.0 and 2026.2.1. Solving them is not in CI;
-the dolfinx numbers against Proteus's `ADRProblem` on the same meshes (the five cases below, with their rates) are in
-the pull request that added this.
+above, builds each sub-problem of a split flow + passive tracer spec (`tests/fixtures/ufl/split_flow_tracer.ymf`) and of the
+`dambreak` fixture, builds the weak (Nitsche) forms of Poisson, SUPG advection-diffusion and Kovasznay with each `form`, and
+refuses each case of the last table. It runs under `fenics-ufl` 2024.2.0 and 2026.2.1. Solving them is not in CI; the
+dolfinx and Firedrake (TSFC) numbers against Proteus's `ADRProblem` on the same meshes, strong and weak, with their rates,
+are in the pull requests that added them (`cekees/ymf` round 1 and round 2 of the C53 stream).

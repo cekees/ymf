@@ -1,0 +1,48 @@
+# C53 round 2: a split discretization for the UFL emitter: Navier-Stokes (flow) and a passive tracer (tracer) that the flow
+# carries. The tracer reads the velocity as a known field; what runs in what order is the driver's.
+model:
+  name: "Flow with a tracer"
+  physical_model:
+    provenance: human_specified
+    assumptions: [steady, two_dimensional]
+  strong_form:
+    provenance: human_specified
+    equation_formulation: "incompressible Navier-Stokes with a passive tracer"
+    unknowns:
+      - {name: v, units: m/s, rank: 1}
+      - {name: p, units: Pa}
+      - {name: c, units: "1"}
+    equations:
+      - {name: momentum, for: v, equation: "ρ ∂v/∂t + ∇·(ρ v⊗v) − μΔv + ∇p = 0"}
+      - {name: continuity, for: p, equation: "∇·v = 0"}
+      - {name: transport, for: c, equation: "∂c/∂t + ∇·(v c) − ∇·(κ ∇c) = 0"}
+    domain: "Ω = [0, 1] × [0, 1],  t ∈ (0, 1]"
+    boundary_regions:
+      - {name: wall, where: "∂Ω"}
+      - {name: inlet, where: "x = 0"}
+    boundary_conditions:
+      - {region: wall, variable: v, type: dirichlet, formula: "(y (1 − y), 0)"}
+      - {region: inlet, variable: c, type: dirichlet, value: 1.0}
+    coefficients:
+      ρ: {value: 1.0}
+      μ: {value: 0.05}
+      κ: {value: 0.01}
+
+solution_paths:
+  analytical: []
+  discretizations:
+    - name: split
+      provenance: human_specified
+      mesh: {cells: [16]}
+      solver: {type: nonlinear, nonlinear_solver: newton, linear_solver: petsc, max_iterations: 20}
+      subproblems:
+        - name: flow
+          solves: [momentum, continuity]
+          finite_element: {velocity: {family: CG, order: 2}, pressure: {family: CG, order: 1}}
+          time_integration: backward_euler
+        - name: tracer
+          solves: [transport]
+          lags: {v: {via: flow, at: current_step}}
+          finite_element: {fields: {family: CG, order: 1}}
+          stabilization: {method: SUPG, tau: metric, lagged: true}
+          time_integration: backward_euler
