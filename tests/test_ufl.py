@@ -19,6 +19,10 @@ from ufl.algorithms import compute_form_data  # noqa: E402
 from ufl.algorithms.analysis import extract_coefficients, extract_constants  # noqa: E402
 
 from ymf.compose import load_composed  # noqa: E402
+from ufl.algorithms.analysis import extract_type  # noqa: E402
+from ufl.geometry import FacetArea  # noqa: E402
+
+from ymf.symbolic.language import SymbolicError  # noqa: E402
 from ymf.symbolic.ufl import CONSTANTS, UFLRefusal, finite_elements, forms  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -132,6 +136,24 @@ def test_the_scalar_metric_tau_is_the_recorded_formula():
     expected = 1.0 / np.sqrt(b @ G @ b + 36.0 ** 2 * nu ** 2 * np.sum(G * G) + 1e-8)
     assert _tau(f, "tau", GEOMETRY) == pytest.approx(expected, rel=1e-12)
     assert CONSTANTS["CI"] == 36.0 ** 2
+
+
+def test_the_metric_tau_depends_on_the_local_vertex_order_and_the_element_size_tau_does_not():
+    """G = K^T K is the metric of the *reference* simplex, which is not equilateral: the same triangle with its vertices
+    listed in another order has another G, so another tau (dolfinx and Firedrake number a mesh's local vertices
+    differently: Pe 1000 SUPG P1 at 16 cells 2.631e-3 against 2.404e-3, and the same with ``tau: element_size``)."""
+    f = forms(load(PE1000), "P1_supg")
+    fh = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "element_size"})
+    x = np.array([[0.0, 0.0], [0.1, 0.0], [0.0, 0.05]])
+    taus, taus_h = [], []
+    for order in ([0, 1, 2], [1, 2, 0], [2, 0, 1]):
+        v = x[order]
+        J = np.column_stack([v[1] - v[0], v[2] - v[0]])
+        geometry = {"K": np.linalg.inv(J), "h": 0.1}
+        taus.append(_tau(f, "tau", geometry))
+        taus_h.append(_tau(fh, "tau", geometry))
+    assert (max(taus) - min(taus)) / max(taus) > 1e-2
+    assert max(taus_h) == min(taus_h)
 
 
 def test_the_scalar_element_size_tau():
@@ -256,23 +278,18 @@ def test_exact_cut_cells_are_refused():
         forms(doc, "P1_supg")
 
 
-def test_a_split_discretization_is_refused():
-    doc = _with(load(PE1000), "P1_supg", subproblems=[{"name": "a"}, {"name": "b"}])
-    with pytest.raises(UFLRefusal, match="split.*sub-problems"):
+def test_a_split_discretization_is_refused_as_a_whole_and_the_coupling_is_named():
+    doc = _with(load(PE1000), "P1_supg", subproblems=[{"name": "a"}, {"name": "b", "lags": {"v": {"via": "a"}}}])
+    with pytest.raises(UFLRefusal, match=r"split into sub-problems \(a, b\).*b reads v via a.*coupling"):
         forms(doc, "P1_supg")
+    with pytest.raises(UFLRefusal, match="not split"):
+        forms(load(PE1000), "P1_supg", subproblem="a")
 
 
 def test_a_handwritten_mprans_kernel_is_refused():
     doc = _with(load(PE1000), "P1_supg", proteus_modules={"physics": "proteus.mprans.RANS2P", "numerics": "proteus.mprans.RANS2P"})
     with pytest.raises(UFLRefusal, match="mprans"):
         forms(doc, "P1_supg")
-
-
-def test_a_weakly_imposed_dirichlet_condition_is_refused():
-    doc = example("poisson")
-    doc["model"]["strong_form"]["boundary_conditions"][0]["imposed"] = "weak"
-    with pytest.raises(UFLRefusal, match="Nitsche"):
-        forms(doc, "P1_linear")
 
 
 def test_a_time_stepper_that_is_not_backward_euler_is_refused():
@@ -301,3 +318,193 @@ def test_a_discretization_without_an_element_says_so():
         forms(doc, "P1_linear")
     with pytest.raises(UFLRefusal, match="no discretization named"):
         finite_elements(example("poisson"), "nope")
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# round 2: split sub-problems
+# ------------------------------------------------------------------------------------------------------------------
+
+TRACER = HERE / "fixtures" / "ufl" / "split_flow_tracer.ymf"
+
+
+def test_each_sub_problem_has_its_own_form_and_the_known_field_is_a_coefficient():
+    doc = load(TRACER)
+    flow, tracer = forms(doc, "split", subproblem="flow"), forms(doc, "split", subproblem="tracer")
+    assert flow.subproblem == "flow" and flow.known == {} and flow.reads == {}
+    assert flow.up_to_constant == ["p"] and [d["component"] for d in flow.dirichlet] == ["v_0", "v_1"]
+    assert flow.time == [0.0, 1.0] and flow.stabilization["method"] == "none"
+    assert list(flow.unknowns) == ["v", "p"] and [e["order"] for e in flow.elements] == [2, 1]
+    # the tracer's unknown is c alone; v is a Coefficient of its own (P1 vector) that F reads, J does not differentiate
+    assert list(tracer.unknowns) == ["c"] and sorted(tracer.known) == ["v"]
+    assert tracer.reads["v"]["via"] == "flow" and tracer.reads["v"]["at"] == "current_step"
+    assert tracer.known["v"] in extract_coefficients(tracer.F)
+    assert tracer.known["v"] not in [tracer.u, tracer.u_n]
+    assert tracer.stabilization["method"] == "SUPG" and "tau" in tracer.tau
+    assert [a.number() for a in tracer.F.arguments()] == [0]
+    assert sorted(a.number() for a in tracer.J.arguments()) == [0, 1]
+    assert lowered(tracer.J).integral_data and lowered(flow.J).integral_data
+    assert len(extract_coefficients(tracer.J)) == len(extract_coefficients(tracer.F))
+
+
+def test_a_driver_passes_the_known_field_it_has_and_a_stray_one_is_refused():
+    doc = load(TRACER)
+    domain = ufl.Mesh(_basix_free_vector_element())
+    V = ufl.FunctionSpace(domain, _basix_free_vector_element())
+    mine = ufl.Coefficient(V)
+    f = forms(doc, "split", subproblem="tracer", known={"v": mine})
+    assert f.known["v"] is mine and mine in extract_coefficients(f.F)
+    with pytest.raises(UFLRefusal, match="reads v"):
+        forms(doc, "split", subproblem="tracer", known={"v": mine, "q": mine})
+    with pytest.raises(UFLRefusal, match="reads none"):
+        forms(doc, "split", subproblem="flow", known={"v": mine})
+    with pytest.raises(UFLRefusal, match="no sub-problem named"):
+        forms(doc, "split", subproblem="nope")
+
+
+def _basix_free_vector_element():
+    from ymf.symbolic.ufl import _element
+    return _element(ufl.Cell("triangle"), "CG", 1, (2,))
+
+
+def test_a_sub_problem_form_has_the_equations_the_whole_problems_has_for_the_same_unknowns():
+    # the tracer alone, as one problem: the split reader reads ymf's plain data back, the whole reader the sympy
+    doc = load(TRACER)
+    t = forms(doc, "split", subproblem="tracer")
+    solo = copy.deepcopy(doc)
+    sf = solo["model"]["strong_form"]
+    sf["unknowns"] = [u for u in sf["unknowns"] if u["name"] == "c"]
+    sf["equations"] = [e for e in sf["equations"] if e["name"] == "transport"]
+    sf["boundary_conditions"] = [b for b in sf["boundary_conditions"] if b["variable"] == "c"]
+    sf["coefficients"]["v"] = {"formula": "(1, 0)"}
+    entry = solo["solution_paths"]["discretizations"][0]
+    entry.pop("subproblems")
+    entry["finite_element"] = {"fields": {"family": "CG", "order": 1}}
+    entry["stabilization"] = {"method": "SUPG", "tau": "metric", "lagged": True}
+    whole = forms(solo, "split")
+    # same terms: both have the SUPG tau, one Dirichlet component, the mass line and the same arguments
+    assert whole.stabilization == t.stabilization and set(whole.tau) == set(t.tau)
+    assert [d["component"] for d in whole.dirichlet] == [d["component"] for d in t.dirichlet] == ["c"]
+    assert whole.time == t.time
+
+
+def test_what_is_the_coupling_between_sub_problems_is_refused_by_name():
+    doc = load(TRACER)
+    entry = doc["solution_paths"]["discretizations"][0]
+    entry["subproblems"][1]["lags"] = {"v": {"via": "flow", "at": "current_step"}}
+    doc["model"]["strong_form"]["boundary_conditions"].append(
+        {"region": "inlet", "variable": "c", "type": "dirichlet", "trace": {"of": "c", "via": "flow", "at": "previous_step"}})
+    doc["model"]["strong_form"]["boundary_conditions"].pop(1)
+    with pytest.raises(UFLRefusal, match="trace of c via sub-problem flow.*coupling"):
+        forms(doc, "split", subproblem="tracer")
+
+
+def test_the_two_phase_dam_breaks_sub_problems_say_what_they_cannot_emit():
+    doc = load(HERE / "fixtures" / "two_phase" / "dambreak.ymf")
+    with pytest.raises(UFLRefusal, match="split into sub-problems \\(flow, vof, ncls, rdls, mcorr\\).*coupling"):
+        forms(doc)
+    with pytest.raises(UFLRefusal, match="component restriction|restriction"):
+        forms(doc, subproblem="flow")           # free slip: a condition on the normal component only
+    # the level-set sub-problems read the others' fields as known ones and are forms
+    ncls = forms(doc, subproblem="ncls")
+    assert sorted(ncls.known) == ["v"] and ncls.stabilization["method"] == "none"
+    mcorr = forms(doc, subproblem="mcorr")
+    assert set(mcorr.known) == {"χh", "φ"} and "φc" in mcorr.unknowns
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# round 2: weak (Nitsche) Dirichlet
+# ------------------------------------------------------------------------------------------------------------------
+
+
+def weak_poisson(form=None, penalty=None, order=None):
+    doc = example("poisson")
+    bc = doc["model"]["strong_form"]["boundary_conditions"][0]
+    bc["imposed"] = "weak"
+    if form:
+        bc["form"] = form
+    if penalty is not None:
+        bc["penalty"] = penalty
+    if order:
+        doc["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["order"] = order
+    return doc
+
+
+def test_a_weak_dirichlet_condition_is_a_form_and_leaves_no_data_to_set():
+    strong, weak = forms(example("poisson"), "P1_linear"), forms(weak_poisson(), "P1_linear")
+    assert strong.dirichlet and not strong.weak
+    assert weak.dirichlet == []
+    (w,) = weak.weak
+    assert (w["component"], w["form"], w["sigma"], w["penalty_factor"], w["path"]) == ("u", "symmetric", 1.0, 1.0, [])
+    assert w["penalty"] == 2.0 and w["code"] == "0.0"          # the exterior flux's own constant for a Poisson problem
+    assert extract_type(weak.F, FacetArea) and not extract_type(strong.F, FacetArea)       # penalty / h_f
+    assert [a.number() for a in weak.F.arguments()] == [0] and sorted(a.number() for a in weak.J.arguments()) == [0, 1]
+    assert lowered(weak.J).integral_data and weak.F != strong.F
+
+
+def test_the_penalty_is_the_stated_constant_or_proteus_own_scaled_by_the_degree():
+    stated = forms(weak_poisson("symmetric", 10.0), "P1_linear").weak[0]
+    assert stated["penalty"] == 10.0 and stated["penalty_factor"] == 1.0
+    # an unstated penalty is the exterior flux of the form: 2 (Diffusion_*IPG_exterior); with advection 100 (SIPG),
+    # 10 (NIPG), 2 (IIPG): Advection_DiagonalUpwind_Diffusion_*IPG_exterior
+    assert forms(weak_poisson("nonsymmetric"), "P1_linear").weak[0]["sigma"] == -1.0
+    assert forms(weak_poisson("incomplete"), "P1_linear").weak[0]["sigma"] == 0.0
+    from ymf.symbolic.ufl import WEAK_DEFAULT_PENALTY
+    assert WEAK_DEFAULT_PENALTY[True] == {"symmetric": 100.0, "nonsymmetric": 10.0, "incomplete": 2.0}
+    assert WEAK_DEFAULT_PENALTY[False] == {"symmetric": 2.0, "nonsymmetric": 2.0, "incomplete": 2.0}
+    pe = _with(load(PE1000), "P1_supg")
+    pe["model"]["strong_form"]["boundary_conditions"][0].update(imposed="weak")
+    assert forms(pe, "P1_supg").weak[0]["penalty"] == 100.0
+    # the diffusion-only exterior flux scales the penalty by the diffusion's largest entry, the advective ones do not
+    # (scale_penalty=1 in Diffusion_*IPG_exterior, the wrapper's default 0 in Advection_DiagonalUpwind_Diffusion_*)
+    assert forms(weak_poisson("symmetric", 10.0), "P1_linear").weak[0]["scaled_by_diffusion"] is True
+    assert forms(pe, "P1_supg").weak[0]["scaled_by_diffusion"] is False
+    # degrees up to 2 keep the constant, above it p**2 (NF_base.penaltyOrderFactor)
+    assert forms(weak_poisson("symmetric", 10.0, 2), "P1_linear").weak[0]["penalty_factor"] == 1.0
+    assert forms(weak_poisson("symmetric", 10.0, 3), "P1_linear").weak[0]["penalty_factor"] == 9.0
+
+
+def test_the_nitsche_terms_have_the_kinds_the_form_names():
+    # symmetric and nonsymmetric differ only in the adjoint term's sign, incomplete drops it: the three forms' F differ
+    # pairwise, and the symmetric one's Jacobian is symmetric in its arguments' roles (Poisson, a linear problem)
+    f = {k: forms(weak_poisson(k, 10.0), "P1_linear") for k in ("symmetric", "nonsymmetric", "incomplete")}
+    assert len({str(x.F) for x in f.values()}) == 3
+    # the adjoint term is the one that dots the normal with the gradient of the test function: the incomplete form has
+    # the consistency term's normal alone, the other two have both
+    count = {k: str(x.F).count("n[") for k, x in f.items()}
+    assert count["incomplete"] < count["symmetric"] == count["nonsymmetric"]
+
+
+def test_a_weak_condition_integrates_over_its_own_facets_only():
+    doc = load(MIXED)
+    bc = doc["model"]["strong_form"]["boundary_conditions"][0]
+    bc.update(imposed="weak", penalty=10.0)
+    f = forms(doc, "P1")
+    ids = sorted(i.subdomain_id() for i in f.F.integrals() if i.integral_type() == "exterior_facet")
+    assert set(ids) >= {1, 2, 3, 4}                       # the weak region's tags carry the Nitsche terms
+    assert f.dirichlet == [] and {w["region"] for w in f.weak} == {"fixed"} and f.weak[0]["tags"] == [1, 4]
+
+
+def test_a_velocity_pressure_weak_condition_builds_with_the_pressure_adjoint_and_both_upwind_fluxes():
+    doc = example("kovasznay_flow")
+    for bc in doc["model"]["strong_form"]["boundary_conditions"]:
+        bc.update(imposed="weak", penalty=10.0)
+    lf = forms(doc, "taylor_hood")
+    gd = forms(doc, "taylor_hood", weak_upwind="godunov")
+    assert [w["component"] for w in lf.weak] == ["v_0", "v_1"] and lf.dirichlet == []
+    assert lf.up_to_constant == ["p"] and lf.weak[0]["path"] == [0, 0] and lf.weak[1]["path"] == [0, 1]
+    assert str(lf.F) != str(gd.F)
+    for f in (lf, gd):
+        assert lowered(f.J).integral_data
+    with pytest.raises(UFLRefusal, match="lax_friedrichs or godunov"):
+        forms(doc, "taylor_hood", weak_upwind="central")
+
+
+def test_weak_conditions_that_have_no_form_here_are_refused():
+    doc = weak_poisson()
+    doc["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["family"] = "DG"
+    with pytest.raises(UFLRefusal, match="discontinuous space"):
+        forms(doc, "P1_linear")
+    inflow = weak_poisson()
+    inflow["model"]["strong_form"]["boundary_conditions"][0]["only"] = "inflow"
+    with pytest.raises(SymbolicError, match="only on inflow"):
+        forms(inflow, "P1_linear")
