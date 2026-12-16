@@ -125,6 +125,12 @@ After meshing, assert that every keyed node has a partner, and fail with the
 count if not; this check is cheap and is the one that catches (3) being wrong.
 Non-axis-aligned or rotational periodicity is out of scope: it needs a shift
 vector per pair rather than a snapped coordinate, and nobody has asked.
+**Closed 2026-12-16 (C27 round 6): off-axis periodic stays out of scope.** A
+periodic region must name the two faces of one axis; a slanted pair is refused
+at posing with "contains no pair of opposite faces"
+(`tests/test_periodic_regions.py::test_periodic_off_axis_is_out_of_scope_and_refused`).
+Reopen it only with a shift vector per pair in the schema and a partner map in
+Proteus, as a new design note.
 Periodic on a `file` domain is out of scope for the same reason plus Gmsh's
 `Periodic` constraint, which Proteus's reader does not carry.
 
