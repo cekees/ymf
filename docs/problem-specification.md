@@ -1126,6 +1126,15 @@ the reaction is `r = (H_φ_φc − χh) θ` and `dr = {φc: D_φ_φc θ}`. The s
 derivative: surface_dirac, of: "φc + φ"}}` and reads `D_φ_φc` with `derivative_of: H_φ_φc`. An argument that is not linear in
 the unknowns, or holds a coordinate or a gradient, is refused by name: no per-element fit of it exists.
 
+**A viscosity away from the interface.** `stabilization: {background_diffusion: {factor: 0.01, of: φs, beyond: 2 εr}}` (any
+method, alone or beside `shock_capturing`; not the graph or entropy methods) states Proteus's RDLS `backgroundDiffusionFactor`: a
+viscosity `factor h_e` (`h_e` the element diameter, a mesh symbol the solver supplies) where `|of| > beyond`, `of` a field the
+sub-problem reads and `beyond` an expression of its binds (`2 εr` with `εr = 0.75 h` is `1.5 h`). It is a stabilization, not a
+term of the equation, so the ADR form is unchanged; `split_problem` records the block with `coefficient`, the isotropic
+viscosity as one numpy expression (`0.01*h_e*numpy.select([numpy.less(1.5*h, numpy.absolute(φs)),True], [1,0], default=numpy.nan)`)
+and `mesh_symbols: [h_e]`, which a kernel generator states as a diffusion term. `factor`, `of` and `beyond` are all required; a
+field the sub-problem does not read, or a negative factor, is refused. `ymf.symbolic.ufl.forms` refuses it by name.
+
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure
 that supplies them and the auxiliary unknowns it introduces:

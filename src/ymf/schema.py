@@ -94,6 +94,9 @@ ShockCapturingDef = Str() | Map(
     }
 )
 
+# A viscosity ``factor h_e`` where ``|of| > beyond`` (ymf.stabilization.resolve): proteus's RDLS background diffusion.
+BackgroundDiffusionDef = Map({Optional("factor"): Float(), Optional("of"): Str(), Optional("beyond"): Str()})
+
 # A block without ``method`` states shock capturing alone (``method: none``), ymf.stabilization.resolve.
 StabilizationDef = Str() | Map(
     {
@@ -102,6 +105,7 @@ StabilizationDef = Str() | Map(
         Optional("lagged"): Bool(),
         Optional("lag"): Bool(),
         Optional("shock_capturing"): ShockCapturingDef,
+        Optional("background_diffusion"): BackgroundDiffusionDef,
     }
 )
 
@@ -117,6 +121,7 @@ WeakStabilizationDef = Map(
         Optional("tau"): Str(),
         Optional("lagged"): Bool(),
         Optional("shock_capturing"): ShockCapturingDef,
+        Optional("background_diffusion"): BackgroundDiffusionDef,
         Optional("tau_formulas"): MapPattern(Str(), Str()),
         Optional("constants"): MapPattern(Str(), Float()),
         Optional("symbols"): MapPattern(Str(), Str()),

@@ -7,6 +7,11 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: RDLS background diffusion as a word (C42 round 10, item b).** `stabilization: {background_diffusion: {factor,
+  of, beyond}}`: the viscosity `factor h_e` where `|of| > beyond`. Resolved by `ymf.stabilization` (all three keys required, factor
+  >= 0, not for the graph/entropy methods), checked on load, carried by the archive; `split_problem` adds the numpy `coefficient`
+  and `mesh_symbols: [h_e]` to the sub-problem's `stabilization`, byte for byte the expression the C19 generator wrote
+  (`make_inputs.rdls_proteus`); the UFL emitter refuses it. `tests/test_background_diffusion.py`.
 - **2026-12-16: the cut-cell word reaches the iterate (C42 round 10, item a).** `regularize: {heaviside: {by: exact_cut_cells}}`
   accepts an argument that adds the sub-problem's unknowns to its fields with constant coefficients (`heaviside(φ + φc)`,
   MCorr's `useExact`). `split_problem` reads two per-point fields `via: driver`, `H_φ_φc` and the surface Dirac `D_φ_φc`

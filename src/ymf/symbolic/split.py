@@ -148,6 +148,23 @@ def _cut_cell_function(function, dim, known, found, where, unknowns=()):
     return apply
 
 
+def _background_diffusion(block, known, bound, dim, where):
+    """The ``background_diffusion`` block with what a solver needs to evaluate it: the viscosity
+    ``factor h_e [|of| > beyond]`` as one numpy expression (``coefficient``) in the field ``of``, the binds' symbols and the
+    mesh symbol ``h_e`` (the element diameter, which the solver supplies), isotropic and independent of the unknown. It is not a
+    term of the equation (the spec's PDE has none): a stabilization, as the shock-capturing viscosity is."""
+    if block["of"] not in known:
+        raise SymbolicError("%s: stabilization.background_diffusion.of is %r, which the sub-problem does not read (it reads %s)"
+                            % (where, block["of"], ", ".join(sorted(known)) or "nothing"))
+    try:
+        beyond = parse_expression(block["beyond"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: stabilization.background_diffusion.beyond: %s" % (where, exc)) from exc
+    code = ("%r*h_e*numpy.select([numpy.less(%s, numpy.absolute(%s)),True], [1,0], default=numpy.nan)"
+            % (block["factor"], to_code(beyond), block["of"]))
+    return dict(block, coefficient=code, mesh_symbols=["h_e"])
+
+
 def _cut_note(by, cut_fields):
     """What ``exact_cut_cells`` of an argument holding an unknown adds to the record: its derivative is the surface Dirac
     (``derivative: surface_dirac``), and the argument when only one was written."""
@@ -303,6 +320,10 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
             out_subs.append(record)
             continue
 
+        if stabilization is not None and stabilization.get("background_diffusion"):
+            record["stabilization"] = dict(
+                stabilization, background_diffusion=_background_diffusion(
+                    stabilization["background_diffusion"], known, bound, dim, where))
         smooth = _regularizations(entry, sub, bound, dim, where)
         cut_fields: Dict[str, Tuple[str, Optional[str]]] = {}
         functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where, [n if r == 0 else "%s_%d" % (n, i) for n, r in own.items() for i in range(dim if r else 1)]) if by == CUT_CELLS else

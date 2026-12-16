@@ -41,7 +41,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional
 
 __all__ = ["FAMILIES", "ROLES", "TIME_INTEGRATION", "STABILIZATION", "TAU_FORMS", "STABILIZATION_KEYS",
-           "SHOCK_CAPTURING_KEYS", "LAG_WHEN", "SCHEMES",
+           "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "LAG_WHEN", "SCHEMES",
            "STEP_CONTROL", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
            "INERTIA_FORMS", "LINEAR_SOLVERS", "COEFFICIENT_ROLES", "ALIASES",
            "canonical", "family_of", "role_of", "roles_of", "linear_solver_kind",
@@ -274,6 +274,16 @@ STABILIZATION_KEYS: Dict[str, str] = {
     "tau": "the length scale, a TAU_FORMS word",
     "lagged": "tau's advective velocity is the previous time level's (true) or the current iterate's (false)",
     "shock_capturing": "the residual-based shock-capturing viscosity: a block of SHOCK_CAPTURING_KEYS, or none",
+    "background_diffusion": "a diffusion added away from a field's zero set: a block of BACKGROUND_DIFFUSION_KEYS "
+                            "(proteus RDLS backgroundDiffusionFactor)",
+}
+
+#: the keys of a ``background_diffusion`` block: the viscosity ``factor * h_e`` (h_e the element diameter) where
+#: ``|of| > beyond`` and none elsewhere
+BACKGROUND_DIFFUSION_KEYS: Dict[str, str] = {
+    "factor": "the coefficient of the viscosity, >= 0 (proteus backgroundDiffusionFactor); it multiplies the element diameter",
+    "of": "the field the sub-problem reads whose distance from its zero set selects where the viscosity applies",
+    "beyond": "an expression (of the sub-problem's binds and mesh symbols, e.g. 2 εr): the viscosity applies where |of| > beyond",
 }
 
 #: the keys of a ``shock_capturing`` block
@@ -430,7 +440,7 @@ _KINDS: Dict[str, Dict[str, Any]] = {
     "binding_meaning": BINDING_MEANINGS, "writes_back": WRITES_BACK,
     "linear_solver": LINEAR_SOLVERS, "coefficient_role": COEFFICIENT_ROLES,
     "lag_when": LAG_WHEN, "tau_form": TAU_FORMS, "stabilization_key": STABILIZATION_KEYS,
-    "shock_capturing_key": SHOCK_CAPTURING_KEYS,
+    "shock_capturing_key": SHOCK_CAPTURING_KEYS, "background_diffusion_key": BACKGROUND_DIFFUSION_KEYS,
     "scheme_option": {o: m for s in SCHEMES.values() for o, m in s["options"].items()},
 }
 
