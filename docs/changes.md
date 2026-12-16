@@ -7,6 +7,12 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: the cut-cell word reaches the iterate (C42 round 10, item a).** `regularize: {heaviside: {by: exact_cut_cells}}`
+  accepts an argument that adds the sub-problem's unknowns to its fields with constant coefficients (`heaviside(φ + φc)`,
+  MCorr's `useExact`). `split_problem` reads two per-point fields `via: driver`, `H_φ_φc` and the surface Dirac `D_φ_φc`
+  (`derivative_of: H_φ_φc`), with `r = (H - χh) θ` and `dr = D θ` by the chain rule, and records `derivative: surface_dirac`.
+  A non-linear argument, a coordinate or a gradient is refused by name. The C19 generator's `exact_iterate` wrote this by hand
+  (HANDOFF 12-12). `tests/test_driver_fields.py`.
 - **2026-12-09: a spec as UFL forms (C53 round 1).** `ymf.symbolic.ufl.forms(doc, discretization)` writes the ADR
   classification as a UFL residual `F(u; w)` and `J = derivative(F, u)` (extra `ymf[ufl]` = `fenics-ufl`, pure Python):
   Galerkin (backward Euler, steady without a time interval, Dirichlet as data, Neumann and Robin as boundary

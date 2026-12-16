@@ -76,6 +76,8 @@ class _Printer(NumPyPrinter):
     def _print_Function(self, expr):
         if isinstance(expr, AppliedUndef):
             return expr.func.__name__
+        if hasattr(type(expr), "_ymf_field"):      # exact_cut_cells of an argument with an unknown: the solver's per-point field
+            return type(expr)._ymf_field
         return super()._print_Function(expr)
 
     def _print_Derivative(self, expr):

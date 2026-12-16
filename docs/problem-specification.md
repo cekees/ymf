@@ -1116,9 +1116,15 @@ as the smoothed words) states Proteus's `useExact` redistancing and mass correct
 `a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the
 element's nodal values of `a`) and are the sharp `±1` on the others; there is no width (one may be written and is not
 read). `a` is no pointwise function, so the solver supplies the integral as a field `H_a` the split reads `via: driver`
-(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument must be a
-field the sub-problem reads, not an unknown (a derivative of the element's fit in `u` is not what the weak form
-differentiates): MCorr's own `useExact`, the exact Heaviside of `φ + φc`, is not stated by it.
+(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument is a
+field the sub-problem reads, or a sum of such fields and the sub-problem's own unknowns with constant coefficients
+(`heaviside(φ + φc)`: MCorr's `useExact`, the cut cells of the iterate). With an unknown in the argument `H` is a function of
+the iterate, not of the point, so the solver supplies two fields (`H_φ_φc` and `D_φ_φc`, named by the fields and unknowns of the
+argument): `H`, and the surface Dirac over the gradient of the argument, `D`, which is the derivative of `H` along the argument
+(`D = δ(a) / max(|∇a|, tiny)`, the solver's own regularized quotient). The chain rule does the rest: for `θ (heaviside(φ + φc) − χh)`
+the reaction is `r = (H_φ_φc − χh) θ` and `dr = {φc: D_φ_φc θ}`. The split records `regularized: {heaviside: {by: exact_cut_cells,
+derivative: surface_dirac, of: "φc + φ"}}` and reads `D_φ_φc` with `derivative_of: H_φ_φc`. An argument that is not linear in
+the unknowns, or holds a coordinate or a gradient, is refused by name: no per-element fit of it exists.
 
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure

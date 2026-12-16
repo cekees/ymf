@@ -324,7 +324,9 @@ REGULARIZATIONS: Dict[str, str] = {
     "smoothed_sign": "2 H_ε − 1",
     "exact_cut_cells": "the sharp function of a field the sub-problem reads, integrated exactly over each element the "
                        "field's zero set cuts (equivalent polynomials) and the sharp ±1 elsewhere; no width. The solver "
-                       "supplies it as a per-point field H_<field> (`sign` = 2 H − 1)",
+                       "supplies it as a per-point field H_<field> (`sign` = 2 H − 1). The argument may add the sub-problem's "
+                       "own unknowns with constant coefficients (`heaviside(φ + φc)`, the iterate): the solver then also "
+                       "supplies the surface Dirac D_<...> over the argument's gradient, the derivative of H along it",
     "wet_dry_cutoff": "1/h -> 2h/(h² + max(h, hε)²)",
 }
 
