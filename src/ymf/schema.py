@@ -94,6 +94,9 @@ ShockCapturingDef = Str() | Map(
     }
 )
 
+# A viscosity ``factor h_e`` where ``|of| > beyond`` (ymf.stabilization.resolve): proteus's RDLS background diffusion.
+BackgroundDiffusionDef = Map({Optional("factor"): Float(), Optional("of"): Str(), Optional("beyond"): Str()})
+
 # A block without ``method`` states shock capturing alone (``method: none``), ymf.stabilization.resolve.
 StabilizationDef = Str() | Map(
     {
@@ -102,6 +105,7 @@ StabilizationDef = Str() | Map(
         Optional("lagged"): Bool(),
         Optional("lag"): Bool(),
         Optional("shock_capturing"): ShockCapturingDef,
+        Optional("background_diffusion"): BackgroundDiffusionDef,
     }
 )
 
@@ -117,6 +121,7 @@ WeakStabilizationDef = Map(
         Optional("tau"): Str(),
         Optional("lagged"): Bool(),
         Optional("shock_capturing"): ShockCapturingDef,
+        Optional("background_diffusion"): BackgroundDiffusionDef,
         Optional("tau_formulas"): MapPattern(Str(), Str()),
         Optional("constants"): MapPattern(Str(), Float()),
         Optional("symbols"): MapPattern(Str(), Str()),
@@ -249,6 +254,9 @@ SubproblemDef = Map({
     # what it hands back: name -> replace | add | mass_quadrature | ...
     Optional("writes_back"): MapPattern(Str(), Str()),
     Optional("pseudo_time"): Enum(["steady"]),
+    # dofs held at their starting value: those of `unknown` whose starting value is within `within` (an expression of
+    # the sub-problem's binds) of zero: proteus's RDLS interface pin. A constraint on dofs, not a term of the weak form.
+    Optional("pin"): Map({"unknown": Str(), "within": Str(), Optional("to"): Enum(["start_value"])}),
     Optional("spin_up"): Bool(),
     # what it does, a word of ymf.vocabulary.ROLES for the model's family;
     # read from the structure above and written by closure, so a stated

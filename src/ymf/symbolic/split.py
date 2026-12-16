@@ -28,6 +28,8 @@ dispatcher maps onto a solver's modules, and what a kernel generator reads.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import sympy
@@ -60,6 +62,28 @@ def wet_dry_inverse(h, eps):
     return 2 * h / (h ** 2 + sympy.Max(h, eps) ** 2)
 
 
+_SHIFTED_NORMS: Dict[Any, Any] = {}
+
+
+def shifted_norm(v, shift):
+    """``norm(v)`` whose derivative is ``v_k / (norm(v) + shift)`` (proteus's RDLS ``dH``, ``|∇u| + 1e-12``): the value is the
+    exact Euclidean norm, only the derivative is shifted, so the Jacobian's denominator cannot vanish where ``∇u = 0``. A
+    scalar's norm is its absolute value, left as it is."""
+    if not isinstance(v, sympy.MatrixBase):
+        return sympy.Abs(v)
+    if v.shape[1] != 1:
+        raise ValueError("norm needs a vector, got a %dx%d tensor" % v.shape)
+    key = sympy.sympify(shift)
+    if key not in _SHIFTED_NORMS:
+        def value(self):
+            return sympy.sqrt(sum(a ** 2 for a in self.args))
+
+        def fdiff(self, argindex=1):
+            return self.args[argindex - 1] / (value(self) + key)
+        _SHIFTED_NORMS[key] = type("ShiftedNorm", (sympy.Function,), {"fdiff": fdiff, "_ymf_value": value})
+    return _SHIFTED_NORMS[key](*list(v))
+
+
 #: sharp function -> {regularization name: f(argument, width)}; ``inverse``
 #: is the reciprocal of the unknown its rule names (``of``), not a function
 #: of the notation: every negative power ``h^(-k)`` is read as ``(1/h)_ε^k``
@@ -67,6 +91,7 @@ REGULARIZATIONS = {
     "heaviside": {"smoothed_heaviside": smoothed_heaviside, "exact_cut_cells": None},
     "sign": {"smoothed_sign": smoothed_sign, "exact_cut_cells": None},
     "inverse": {"wet_dry_cutoff": wet_dry_inverse},
+    "norm": {"derivative_shift": shifted_norm},
 }
 
 #: the regularization that is not a function of the point: ``heaviside(a)`` and ``sign(a)`` of a field ``a`` the
@@ -75,23 +100,117 @@ REGULARIZATIONS = {
 CUT_CELLS = "exact_cut_cells"
 
 
-def _cut_cell_function(function, dim, known, found, where):
-    """The ``heaviside`` or ``sign`` of ``exact_cut_cells``: a known field ``a`` becomes the field ``H_a`` (recorded in
-    ``found``, ``{H_a: a}``); anything else (an unknown, an expression: no per-element fit of it exists before the solve)
-    is refused."""
+_CUT_CLASSES: Dict[str, Any] = {}
+
+
+def _cut_class(name, args, dirac):
+    """The sympy function ``name`` of one argument (the sharp function's argument): its value is the per-point field
+    ``name`` the solver supplies, and its derivative along the argument is the per-point field ``dirac`` (the surface Dirac
+    over the gradient of the argument), so the chain rule gives ``d name / d u = dirac * d(argument)/du`` and the printer
+    writes the field's name."""
+    key = (name, dirac, args)
+    if key not in _CUT_CLASSES:
+        def fdiff(self, argindex=1):
+            return sympy.Function(dirac, real=True)(*args)
+        _CUT_CLASSES[key] = type(name, (sympy.Function,), {"nargs": 1, "fdiff": fdiff, "_ymf_field": name})
+    return _CUT_CLASSES[key]
+
+
+def _cut_cell_function(function, dim, known, found, where, unknowns=()):
+    """The ``heaviside`` or ``sign`` of ``exact_cut_cells``: the argument is a known field ``a`` (becomes the field ``H_a``)
+    or a linear combination of known fields and of this sub-problem's unknowns (``φ + φc``: the cut cells of the
+    iterate). The solver supplies ``H`` per point (recorded in ``found``, ``{H_a: (argument, None)}``); with an unknown in
+    the argument it also supplies the surface Dirac ``D_a`` over the argument's gradient (``{D_a: (argument, H_a)}``), which is
+    the derivative of ``H`` along the argument. ``sign`` = ``2 H - 1``. An argument that is not linear in the unknowns, or reads
+    anything but fields and unknowns (a coordinate, a gradient), is refused: no per-element fit of it exists."""
     from sympy.core.function import AppliedUndef
-    args = tuple(sympy.symbols("x y z", real=True)[:dim]) + (sympy.Symbol("t", real=True),)
+    coords = tuple(sympy.symbols("x y z", real=True)[:dim]) + (sympy.Symbol("t", real=True),)
+    unknown_symbols = {sympy.Symbol(u, real=True): u for u in unknowns}
+
+    def refuse(a, why):
+        raise SymbolicError(
+            "%s: %s is regularized by exact_cut_cells, whose argument must be a known field the sub-problem reads, or a "
+            "sum of those and its unknowns with constant coefficients (its nodal values are the cut elements' data); "
+            "%s is not (%s)" % (where, function, a, why))
 
     def apply(a, *rest):
-        if not (isinstance(a, AppliedUndef) and a.func.__name__ in known):
-            raise SymbolicError(
-                "%s: %s is regularized by exact_cut_cells, whose argument must be a field the sub-problem reads "
-                "(its nodal values are the cut elements' data), not %s" % (where, function, a))
-        name = "H_" + a.func.__name__
-        found[name] = a.func.__name__
-        H = sympy.Function(name, real=True)(*args)
+        a = sympy.sympify(a)
+        fields = sorted({f.func.__name__ for f in a.atoms(AppliedUndef)})
+        if any(f not in known for f in fields):
+            refuse(a, "it reads a function the sub-problem does not read")
+        if a.has(sympy.Derivative):
+            refuse(a, "it differentiates a field")
+        bare = {s for s in a.subs({f: sympy.Dummy() for f in a.atoms(AppliedUndef)}).free_symbols
+                if not isinstance(s, sympy.Dummy)}                                  # outside the fields
+        used = [s for s in bare if s in unknown_symbols]
+        if any(s not in unknown_symbols for s in bare):
+            refuse(a, "it holds a coordinate, time or another symbol outside a field")
+        if not (fields or used):
+            refuse(a, "it reads no field")
+        for s in used:
+            if not sympy.diff(a, s).is_number:
+                refuse(a, "it is not linear in %s" % (unknown_symbols[s],))
+        from ymf.symbolic.adr import to_code
+        text = to_code(a)
+        stem = "_".join(fields + sorted(unknown_symbols[s] for s in used))
+        name = "H_" + stem
+        if name in found and found[name][0] != text:
+            raise SymbolicError("%s: two different arguments of exact_cut_cells make the field %s (%s and %s): "
+                                "write them with different fields" % (where, name, found[name][0], text))
+        if isinstance(a, AppliedUndef) and not used:
+            found[name] = (a.func.__name__, None)
+            H = sympy.Function(name, real=True)(*coords)
+        else:
+            found[name] = (text, None)
+            dirac = None
+            if used:
+                dirac = "D_" + stem
+                found[dirac] = (text, name)
+            H = (_cut_class(name, coords, dirac)(a) if used else sympy.Function(name, real=True)(*coords))
         return H if function == "heaviside" else 2 * H - 1
     return apply
+
+
+def _background_diffusion(block, known, bound, dim, where):
+    """The ``background_diffusion`` block with what a solver needs to evaluate it: the viscosity
+    ``factor h_e [|of| > beyond]`` as one numpy expression (``coefficient``) in the field ``of``, the binds' symbols and the
+    mesh symbol ``h_e`` (the element diameter, which the solver supplies), isotropic and independent of the unknown. It is not a
+    term of the equation (the spec's PDE has none): a stabilization, as the shock-capturing viscosity is."""
+    if block["of"] not in known:
+        raise SymbolicError("%s: stabilization.background_diffusion.of is %r, which the sub-problem does not read (it reads %s)"
+                            % (where, block["of"], ", ".join(sorted(known)) or "nothing"))
+    try:
+        beyond = parse_expression(block["beyond"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: stabilization.background_diffusion.beyond: %s" % (where, exc)) from exc
+    code = ("%r*h_e*numpy.select([numpy.less(%s, numpy.absolute(%s)),True], [1,0], default=numpy.nan)"
+            % (block["factor"], to_code(beyond), block["of"]))
+    return dict(block, coefficient=code, mesh_symbols=["h_e"])
+
+
+def _pin(pin, own, bound, dim, where):
+    """``pin: {unknown, within}``: the dofs of ``unknown`` whose starting value is within ``within`` of zero keep that value.
+    Plain data for the solver: ``{unknown, within (code over the binds and mesh symbols), to}``. A constraint on dofs (a row
+    operation of the solve), not a term of the weak form, so the ADR form is unchanged."""
+    if pin["unknown"] not in own:
+        raise SymbolicError("%s: pin.unknown is %r, which the sub-problem does not solve (it solves %s)"
+                            % (where, pin["unknown"], ", ".join(own) or "nothing"))
+    if own[pin["unknown"]] != 0:
+        raise SymbolicError("%s: pin.unknown %s is a vector; a pin holds a scalar's dofs" % (where, pin["unknown"]))
+    try:
+        within = parse_expression(pin["within"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: pin.within: %s" % (where, exc)) from exc
+    return {"unknown": pin["unknown"], "within": to_code(within), "to": pin.get("to", "start_value")}
+
+
+def _cut_note(by, cut_fields):
+    """What ``exact_cut_cells`` of an argument holding an unknown adds to the record: its derivative is the surface Dirac
+    (``derivative: surface_dirac``), and the argument when only one was written."""
+    if by != CUT_CELLS or not any(kind for _, kind in cut_fields.values()):
+        return {}
+    arguments = sorted({of for of, kind in cut_fields.values() if kind})
+    return dict({"derivative": "surface_dirac"}, **({"of": arguments[0]} if len(arguments) == 1 else {}))
 
 
 def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
@@ -240,9 +359,15 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
             out_subs.append(record)
             continue
 
+        if stabilization is not None and stabilization.get("background_diffusion"):
+            record["stabilization"] = dict(
+                stabilization, background_diffusion=_background_diffusion(
+                    stabilization["background_diffusion"], known, bound, dim, where))
+        if sub.get("pin"):
+            record["pin"] = _pin(sub["pin"], own, bound, dim, where)
         smooth = _regularizations(entry, sub, bound, dim, where)
-        cut_fields: Dict[str, str] = {}
-        functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where) if by == CUT_CELLS else
+        cut_fields: Dict[str, Tuple[str, Optional[str]]] = {}
+        functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where, [n if r == 0 else "%s_%d" % (n, i) for n, r in own.items() for i in range(dim if r else 1)]) if by == CUT_CELLS else
                           (lambda a, *rest, s=smoother, w=width: s(a, w)))
                      for fn, (by, width, smoother, _) in smooth.items() if fn != "inverse"}
         post = _inverse_cutoff(smooth, own, where)
@@ -281,8 +406,12 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         record["unknowns"] = {name: ([name] if rank == 0 else
                                      ["%s_%d" % (name, i) for i in range(dim)])
                               for name, rank in own.items()}
-        for name, of in cut_fields.items():
-            reads[name] = {"at": "current_step", "via": "driver", "of": of, "components": [name]}
+        # the fields the equations use (a coefficient's formula, read through another sub-problem, may mention others)
+        text_of_adr = json.dumps(record["adr"], ensure_ascii=False)
+        cut_fields = {n: v for n, v in cut_fields.items() if re.search(r"(?<!\w)%s(?!\w)" % re.escape(n), text_of_adr)}
+        for name, (of, kind) in cut_fields.items():
+            reads[name] = dict({"at": "current_step", "via": "driver", "of": of, "components": [name]},
+                               **({"derivative_of": kind} if kind else {}))
         record["reads"] = reads
         # what the coefficients this sub-problem uses mean (density, porosity, ...): a generator finds the porosity by
         # its role, whatever the model calls it
@@ -315,7 +444,7 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         if sharp:
             record["regularized"] = {
                 fn: dict({"by": by}, **({"width": to_code(width)} if width is not None else {}),
-                         **({"of": of} if of else {}))
+                         **({"of": of} if of else {}), **_cut_note(by, cut_fields))
                 for fn, (by, width, _, of) in smooth.items() if fn in sharp}
         if sub.get("enforces"):
             try:

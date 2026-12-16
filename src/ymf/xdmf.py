@@ -70,7 +70,8 @@ from xml.etree.ElementTree import (Element, ElementTree, ParseError, SubElement,
                                    parse as et_parse)
 
 from ymf.archive import (YmfArchiveError, canonicalize_approximation,
-                         time_collections, transpose_collections)
+                         collapse_repeated_times, time_collections,
+                         transpose_collections)
 
 XDMF_HEADER = b'<?xml version="1.0" ?>\n<!DOCTYPE Xdmf SYSTEM "Xdmf.dtd" []>\n'
 
@@ -664,7 +665,10 @@ def parse_xdmf_domain(root: Element) -> Dict[str, Any]:
             "data": steps,
         })
 
-    return {"times": transpose_collections(collections)} if collections else {}
+    if not collections:
+        return {}
+    times, replaced = collapse_repeated_times(transpose_collections(collections))
+    return dict({"times": times}, **({"replaced_instants": replaced} if replaced else {}))
 
 
 def parse_xdmf_extra(root: Element) -> Optional[Any]:

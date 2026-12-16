@@ -27,6 +27,14 @@ discretization supplies of the model. A sub-problem now states::
   default (:data:`AUXILIARY_ROLES`) applies (proteus's decks: ``hη = h²``, ``hw = hβ = 0``). Boundary data is the role's
   ``boundary_like`` (hη and hw as h, hβ as q): the auxiliary carries no condition of its own in the spec.
 
+* the relaxed equations (round 10): ``resolve`` also records what each auxiliary's equation is, as data: every auxiliary is
+  *transported* with the flow and *relaxes toward* the value the elliptic problem would give (``relaxes_to``: the role's
+  ``consistent`` formula written with the spec's own names, e.g. ``h^2 ∇·u + (3/2) hβ`` with ``hβ`` the name the spec gave
+  the bed-flux auxiliary), over the closure's relaxation length (``relaxation.length``, ``element_size`` for
+  ``hyperbolic_relaxation``). Nothing is added to what a spec states: the record is what the roles already mean, written
+  out where the archive and a reader (a dispatcher, a generator) can see which equation each unknown solves, instead of each
+  reading the roles' table.
+
 Only a model of family ``dispersive_shallow_water`` may state it (checked on load by ``ymf.vocabulary``).
 
 Stdlib only, like the rest of the spec core.
@@ -65,6 +73,7 @@ CLOSURES: Dict[str, Dict[str, Any]] = {
                  "of the element size; one explicit hyperbolic system",
         "closes": ("dispersive_pressure", "dispersive_bed_force"),
         "roles": tuple(AUXILIARY_ROLES),
+        "length": "element_size",
     },
 }
 
@@ -74,7 +83,8 @@ _AUX_KEYS = {"name", "role", "units", "initial"}
 
 def resolve(block: Any, where: str = "dispersion") -> Dict[str, Any]:
     """The block with ymf's words, every auxiliary's default ``initial`` filled in and ``boundary_like`` added:
-    ``{closure, closes, auxiliaries: [{name, role, units?, initial, initial_is_default, boundary_like}]}``. Raises
+    ``{closure, closes, auxiliaries: [{name, role, units?, initial, initial_is_default, boundary_like, equation}], relaxation}``
+    (``equation``, ``relaxation``: the relaxed equations, see the module docstring). Raises
     :class:`DispersionError`."""
     if not isinstance(block, dict) or "closure" not in block:
         raise DispersionError("%s: give closure: (%s)" % (where, ", ".join(CLOSURES)))
@@ -128,7 +138,26 @@ def resolve(block: Any, where: str = "dispersion") -> Dict[str, Any]:
     if absent:
         raise DispersionError("%s.auxiliaries: %s needs one for each of %s; missing %s" % (
             where, closure, ", ".join(spec["roles"]), ", ".join(absent)))
-    return {"closure": closure, "closes": closes, "auxiliaries": out}
+    by_role = {a["role"]: a["name"] for a in out}
+    for entry in out:
+        entry["equation"] = {"form": "transport", "relaxes_to": _named(AUXILIARY_ROLES[entry["role"]]["consistent"], by_role),
+                             "length": spec["length"]}
+    return {"closure": closure, "closes": closes, "auxiliaries": out,
+            "relaxation": {"form": "transport", "length": spec["length"],
+                           "equations": {a["name"]: a["equation"]["relaxes_to"] for a in out}}}
+
+
+#: the names the roles' ``consistent`` formulas are written with, by role
+_ROLE_NAMES = {"relaxed_depth": "hη", "relaxed_divergence": "hw", "relaxed_bed_flux": "hβ"}
+
+
+def _named(formula: str, by_role: Dict[str, str]) -> str:
+    """``formula`` (written with the decks' names hη, hw, hβ) with the names this spec gave the auxiliaries."""
+    for role, deck_name in _ROLE_NAMES.items():
+        formula = formula.replace(deck_name, "\0%s\0" % role)
+    for role, name in by_role.items():
+        formula = formula.replace("\0%s\0" % role, name)
+    return formula
 
 
 def check(block: Any, doc: Dict[str, Any], family: Optional[str], where: str = "dispersion") -> Dict[str, Any]:

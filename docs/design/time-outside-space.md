@@ -121,8 +121,8 @@ New canonical in-memory shape: `domain = {"times": [instant, ...]}` with
   `findArchiveGrid(domain, MeshTag, id_in_collection)` becomes a three-line
   use of `series`.
 - `canonicalize_domain` / `validate_domain` gain: `times` is a list,
-  `time` is a float, instants are not required to be strictly increasing (a
-  hot-started run may repeat a time; see § 8), `spaces` is a non-empty
+  `time` is a float, instants are not required to be increasing, but two may not share a time (a
+  hot start that reaches a time replaces that instant; see § 8), `spaces` is a non-empty
   mapping, and the existing grid checks run per space with the path
   `times[i].spaces[name]...` in errors.
 - `select_domain(domain, collections=, fields=, steps=)`: `collections`
@@ -298,10 +298,16 @@ New tests, then the existing suites that mention the shape.
 
 ## 8. Things I could not verify
 
-- **Hot start repeating a time.** Whether a hot-started run can write an
-  instant at a time already in the archive. The occurrence index in § 5
-  handles it; whether the writer should *replace* or *append* is a Proteus
-  question this note does not answer.
+- **Hot start repeating a time.** ~~Whether the writer should *replace* or
+  *append*.~~ **Decided 2026-12-16 (cekees): replace.** A hot start that reaches
+  a time already in the archive replaces that instant, and the archive says so
+  in `replaced_instants` (`[{time, count}]` on the domain); a reader never sees
+  two instants at one time. The occurrence index of § 5 still pairs the steps
+  of a format 1 document, and the later instant then replaces the earlier
+  (`collapse_repeated_times`). Proteus's hot start also records each resume in
+  `extra.proteus.hot_starts` (the step and time it resumed from, its mode and
+  state mode, how many later instants it dropped and how many of them the new
+  run replaced). § 4.1's "a hot-started run may repeat a time" no longer holds.
 - **Lazily added spaces in a real run.** The writer's own check forbids a
   collection with no grid at an instant, but I found no case in the test suite
   that adds a space mid-run. The docstring of `append_step` says it happens.

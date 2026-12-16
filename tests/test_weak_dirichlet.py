@@ -91,7 +91,7 @@ def test_only_a_dirichlet_condition_can_be_weak():
 
 
 def test_a_restricted_condition_still_runs_in_a_split_discretization():
-    with pytest.raises(SymbolicError, match="only on inflow \\(expanded from inflow\\) runs in a split"):
+    with pytest.raises(SymbolicError, match="only on inflow \\(expanded from inflow\\) is refused in one ADR system, by design"):
         adr_problem(_spec({"region": "boundary", "variable": "u", "type": "inflow", "value": 0.0,
                            "imposed": "weak"}))
 

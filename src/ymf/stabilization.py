@@ -16,6 +16,9 @@ or as a block::
     stabilization: {method: SUPG, shock_capturing: none}     # none, stated: the solver adds no shock capturing
     stabilization: none                                  # nothing: no method, no shock capturing (MCorr, a projection)
     stabilization: {shock_capturing: {factor: 0.9}}      # shock capturing with no method (proteus's RDLS block of 0.2)
+    stabilization:                                       # proteus's RDLS: a viscosity 0.01 h_e away from the interface
+      shock_capturing: {factor: 0.9, beta: 1, lagged: false}
+      background_diffusion: {factor: 0.01, of: φs, beyond: 2 εr}     # ν = 0.01 h_e where |φs| > 2 εr, h_e the element diameter
 
 What it is for. The generator (C19) turned VOF and NCLS into a functor each, but the SUPG tau, the shock capturing and
 their lag are the engine template's, and the template took them from the model's name (``dambreak.ymf`` stated none: the
@@ -48,9 +51,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from ymf.vocabulary import SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
+from ymf.vocabulary import BACKGROUND_DIFFUSION_KEYS, SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
 
-__all__ = ["StabilizationError", "TAU_FORMS", "TAKES", "SHOCK_CAPTURING_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
+__all__ = ["StabilizationError", "TAU_FORMS", "TAKES", "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
            "for_subproblem", "missing", "generator_needs", "weak_check", "of_weak_form"]
 
 
@@ -60,10 +63,10 @@ class StabilizationError(ValueError):
 
 #: method -> the keys of the block it reads (beside ``method``)
 TAKES: Dict[str, tuple] = {
-    "none": ("shock_capturing",),
-    "SUPG": ("tau", "lagged", "shock_capturing"),
-    "ASGS": ("tau", "lagged", "shock_capturing"),
-    "residual_shock_capturing": ("tau", "shock_capturing"),
+    "none": ("shock_capturing", "background_diffusion"),
+    "SUPG": ("tau", "lagged", "shock_capturing", "background_diffusion"),
+    "ASGS": ("tau", "lagged", "shock_capturing", "background_diffusion"),
+    "residual_shock_capturing": ("tau", "shock_capturing", "background_diffusion"),
     "entropy_viscosity": (),
     "graph_viscosity_smoothness": (),
     "graph_viscosity_entropy_residual": (),
@@ -145,6 +148,27 @@ def _shock_capturing(block: Any, where: str) -> Optional[Dict[str, Any]]:
     return out
 
 
+def _background_diffusion(block: Any, where: str) -> Dict[str, Any]:
+    if not isinstance(block, dict):
+        raise StabilizationError("%s: a block of factor, of, beyond" % (where,))
+    unknown = sorted(set(block) - set(BACKGROUND_DIFFUSION_KEYS))
+    if unknown:
+        raise StabilizationError("%s: no key %s in background_diffusion; its keys are %s"
+                                 % (where, ", ".join(unknown), ", ".join(BACKGROUND_DIFFUSION_KEYS)))
+    missing_keys = [k for k in BACKGROUND_DIFFUSION_KEYS if k not in block]
+    if missing_keys:
+        raise StabilizationError("%s: %s required (the viscosity is factor h_e where |of| > beyond)"
+                                 % (where, ", ".join(missing_keys) + (" is" if len(missing_keys) == 1 else " are")))
+    out: Dict[str, Any] = {"factor": _number(block["factor"], where + ".factor")}
+    if out["factor"] < 0:
+        raise StabilizationError("%s.factor: %g is negative" % (where, out["factor"]))
+    for key in ("of", "beyond"):
+        if not str(block[key]).strip():
+            raise StabilizationError("%s.%s is empty" % (where, key))
+        out[key] = str(block[key]).strip()
+    return out
+
+
 def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
     """The stabilization as a block with ymf's words and every stated key kept: ``{method, tau?, lagged?,
     shock_capturing?}``, ``shock_capturing`` a dict, or ``None`` when the spec says ``none``. Nothing is added, with one
@@ -158,11 +182,11 @@ def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
                                  % (where,))
     block = _keys(block, "stabilization_key", where)
     if "method" not in block:
-        if "shock_capturing" not in block:
+        if "shock_capturing" not in block and "background_diffusion" not in block:
             raise StabilizationError(
                 "%s: say the method (stabilization: SUPG, or none), or give a block with method: (a block with only "
                 "shock_capturing has no method: none)" % (where,))
-        others = sorted(set(block) - {"shock_capturing"})
+        others = sorted(set(block) - {"shock_capturing", "background_diffusion"})
         if others:
             raise StabilizationError(
                 "%s: no method is stated, so the block is shock capturing and nothing else (method: none), and "
@@ -188,6 +212,8 @@ def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
         out["lagged"] = _bool(block["lagged"], where + ".lagged")
     if "shock_capturing" in block:
         out["shock_capturing"] = _shock_capturing(block["shock_capturing"], where + ".shock_capturing")
+    if "background_diffusion" in block:
+        out["background_diffusion"] = _background_diffusion(block["background_diffusion"], where + ".background_diffusion")
     return out
 
 

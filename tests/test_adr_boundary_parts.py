@@ -107,15 +107,29 @@ def test_a_tabulated_component_is_one_number_per_time():
     _bc("v", component="tangential", value=0.0),
     _bc("v", type="neumann", component="normal", value=0.0),
 ])
-def test_the_normal_and_tangential_parts_of_a_vector_still_belong_to_a_split_discretization(condition):
-    with pytest.raises(SymbolicError, match="runs in a split discretization's solver"):
+def test_the_normal_and_tangential_parts_of_a_vector_are_refused_by_design(condition):
+    with pytest.raises(SymbolicError, match="is refused in one ADR system, by design.*split_problem"):
         adr_problem(_stokes(condition))
 
 
-def test_a_trace_still_belongs_to_a_split_discretization():
+@pytest.mark.parametrize("condition, reason", [
+    (_bc("v", component="normal", value=0.0), "needs the boundary's normal"),
+    (_bc("v", type="neumann", component="tangential", value=0.0), "needs the boundary's normal"),
+    (_bc("v", only="inflow", value=0.0), "sign of v·n"),
+    (_bc(trace={"via": "x", "at": "previous_step"}), "another sub-problem's boundary values"),
+])
+def test_each_refusal_says_why_and_points_at_split_problem(condition, reason):
+    """C42 r10 (d), cekees's decision 5 (2026-12-16): trace, a normal or tangential component and ``only`` are refused in one
+    system by design, each with its reason, and the message names the way out."""
+    system = _poisson(condition) if "trace" in condition else _stokes(condition)
+    with pytest.raises(SymbolicError, match="refused in one ADR system, by design: .*%s.*split_problem" % reason):
+        adr_problem(system)
+
+
+def test_a_trace_is_refused_by_design():
     """A trace is another sub-problem's boundary values; one system has no other sub-problem."""
     bc = _bc(trace={"via": "x", "at": "previous_step"})
-    with pytest.raises(SymbolicError, match="another sub-problem's trace as its value runs in a split"):
+    with pytest.raises(SymbolicError, match="another sub-problem's trace as its value is refused in one ADR system, by design"):
         adr_problem(_poisson(bc))
 
 

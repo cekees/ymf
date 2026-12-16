@@ -282,8 +282,9 @@ of a domain, `space_names(domain)` and `series(domain, name)`;
 `time_collections`, each `{name, data: [step, ...]}` with a step
 `{time, <the space>}`. It is still read, in memory, as the transposed domain
 (`transpose_collections`): steps of different spaces are joined on exact
-time, a repeated time pairs up by occurrence, and a space missing at a time
-is omitted from that instant. Nothing is rewritten on disk. Code that built
+time, a repeated time pairs up by occurrence (the later instant then replaces
+the earlier, see below), and a space missing at a time is omitted from that
+instant. Nothing is rewritten on disk. Code that built
 a domain with `new_approximation(name)` / `add_collection` / `add_uniform_step(...,
 collection=)` keeps working and is upgraded when the domain is validated or
 written; `{"time_collection": {...}}` (singular) is accepted as before.
@@ -614,6 +615,18 @@ collections.
 
 Proteus's HDF5 metadata version (`ymf_archive_metadata_version`, 2) is a
 different number and did not change.
+
+**One instant per time.** A hot start that reaches a time the archive already
+holds replaces that instant (decided 2026-12-16): the replacement takes the
+place of the old instant, whole (its spaces, none of the old one's), and the
+domain records it as `replaced_instants: [{time, count}]`, `count` being the
+number of earlier instants at that `time` that were discarded. A reader never
+sees two instants at one time: `read_ymf` collapses a stream or a format 1
+upgrade that has them, `validate_approximation` refuses a domain that does,
+and `ymf2xmf` writes one grid per time. Times compare exactly, so two times that
+differ in the last bit are two instants. A space first archived at a later
+step is a key that first appears in a later instant; the instants before it
+simply lack it.
 
 ## Limits
 

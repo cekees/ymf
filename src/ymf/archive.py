@@ -785,8 +785,24 @@ def add_instant(
             "domain is in format 1 (time_collections); add_instant needs a "
             "format 2 domain, from new_approximation() with no name")
     instant = {"time": float(time), "spaces": dict(spaces)}
-    domain.setdefault("times", []).append(instant)
+    times = domain.setdefault("times", [])
+    if times and times[-1]["time"] == instant["time"]:
+        # a hot start reaching a time the archive holds replaces that instant
+        times[-1] = instant
+        _record_replaced(domain, instant["time"])
+    else:
+        times.append(instant)
     return instant
+
+
+def _record_replaced(domain: Dict[str, Any], time: float, count: int = 1) -> None:
+    """Note in ``domain["replaced_instants"]`` that ``count`` instants at ``time`` were replaced."""
+    records = domain.setdefault("replaced_instants", [])
+    for record in records:
+        if record["time"] == time:
+            record["count"] += count
+            return
+    records.append({"time": float(time), "count": int(count)})
 
 
 def add_collection(domain: Dict[str, Any], name: str) -> Dict[str, Any]:
@@ -856,6 +872,7 @@ def _add_to_space(domain: Dict[str, Any], time: float, collection: Any,
     if times and times[-1]["time"] == t and collection not in times[-1]["spaces"]:
         times[-1]["spaces"][collection] = grid_like
         return times[-1]
+    # the space is already there at that time: this instant replaces the old
     return add_instant(domain, t, {collection: grid_like})
 
 
@@ -989,6 +1006,50 @@ def transpose_collections(collections: Iterable[Dict[str, Any]]) -> List[Dict[st
            for c in collections):
         return sorted(joiner.times, key=lambda instant: instant["time"])   # stable
     return joiner.times
+
+
+def collapse_repeated_times(
+    instants: Iterable[Dict[str, Any]],
+    replaced: Optional[Iterable[Dict[str, Any]]] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Instants with no time twice: the later instant replaces the earlier.
+
+    A hot start that reaches a time the archive already holds replaces that
+    instant (the rule decided 2026-12-16): the replacement takes the place of
+    the instant it replaces, whole, with the spaces it has and none of the
+    old one's. A reader therefore never sees two instants at one time.
+
+    Times are compared exactly, as everywhere in the archive (they are written
+    with ``repr(float)`` and read back unchanged). Returns ``(instants,
+    replaced)``, ``replaced`` being ``[{"time": t, "count": n}, ...]``: ``n``
+    earlier instants at ``t`` were discarded. Earlier records in ``replaced``
+    (a document that already says so) are kept and their counts added to.
+    """
+    out: List[Dict[str, Any]] = []
+    where: Dict[float, int] = {}
+    counts: Dict[float, int] = {}
+    for record in (replaced or []):
+        counts[float(record["time"])] = counts.get(float(record["time"]), 0) + int(record["count"])
+    for instant in instants:
+        t = float(instant["time"])
+        if t in where:
+            out[where[t]] = instant
+            counts[t] = counts.get(t, 0) + 1
+        else:
+            where[t] = len(out)
+            out.append(instant)
+    return out, [{"time": t, "count": n} for t, n in sorted(counts.items())]
+
+
+def _with_replaced(domain: Dict[str, Any], instants: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """``domain`` with ``instants`` as its times, repeats collapsed and recorded."""
+    times, replaced = collapse_repeated_times(instants, domain.get("replaced_instants"))
+    domain = dict(domain, times=times)
+    if replaced:
+        domain["replaced_instants"] = replaced
+    else:
+        domain.pop("replaced_instants", None)
+    return domain
 
 
 # ---------------------------------------------------------------------------
@@ -1271,7 +1332,7 @@ def canonicalize_approximation(domain: Dict[str, Any]) -> Dict[str, Any]:
                     ],
                 }
             )
-        return {"times": transpose_collections(canonical_collections)}
+        return _with_replaced({}, transpose_collections(canonical_collections))
     result = []
     for i, instant in enumerate(instants):
         where = f"times[{i}]"
@@ -1287,7 +1348,25 @@ def canonicalize_approximation(domain: Dict[str, Any]) -> Dict[str, Any]:
             del step["time"]
             canonical_spaces[str(name)] = step
         result.append({"time": float(instant["time"]), "spaces": canonical_spaces})
-    return {"times": result}
+    canonical = {"times": result}
+    if domain.get("replaced_instants"):
+        canonical["replaced_instants"] = _canonicalize_replaced(domain["replaced_instants"])
+    return canonical
+
+
+def _canonicalize_replaced(records: Any) -> List[Dict[str, Any]]:
+    """``replaced_instants``: ``[{time, count}, ...]``, the hot-start replacements the archive records."""
+    if not isinstance(records, list):
+        raise YmfArchiveError("replaced_instants: must be a list of {time, count}")
+    out = []
+    for i, record in enumerate(records):
+        if not isinstance(record, dict) or set(record) != {"time", "count"}:
+            raise YmfArchiveError(f"replaced_instants[{i}]: takes exactly time and count")
+        count = record["count"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise YmfArchiveError(f"replaced_instants[{i}].count: must be a positive integer, not {count!r}")
+        out.append({"time": float(record["time"]), "count": count})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1451,7 +1530,14 @@ def validate_approximation(domain: Dict[str, Any]) -> Dict[str, Any]:
     Raises :class:`YmfArchiveError` naming the offending path.
     """
     canonical = canonicalize_approximation(domain)
+    seen: Dict[float, int] = {}
     for i, instant in enumerate(canonical.get("times", [])):
+        if instant["time"] in seen:
+            raise YmfArchiveError(
+                f"times[{i}]: time {instant['time']!r} is also times[{seen[instant['time']]}]; an archive holds "
+                "one instant per time (a hot start that reaches a time replaces it: see "
+                "collapse_repeated_times)")
+        seen[instant["time"]] = i
         for name, space in instant["spaces"].items():
             where = f"times[{i}].spaces[{name}]"
             if "spatial_collection" in space:
@@ -1720,6 +1806,8 @@ def read_ymf(path: str | Path) -> Tuple[Dict[str, Any], Optional[Any]]:
             RuntimeWarning,
             stacklevel=2,
         )
+    if isinstance(domain.get("times"), list):
+        domain = _with_replaced(domain, domain["times"])
     return domain, document.get("extra")
 
 
@@ -1738,9 +1826,9 @@ def _upgrade_domain(domain: Any) -> Dict[str, Any]:
         collections = [domain["time_collection"]]
     if collections is None:
         return domain
-    return dict({k: v for k, v in domain.items()
-                 if k not in ("time_collections", "time_collection")},
-                times=transpose_collections(collections))
+    return _with_replaced({k: v for k, v in domain.items()
+                           if k not in ("time_collections", "time_collection")},
+                          transpose_collections(collections))
 
 
 def _fold_step(domain: Dict[str, Any], collection: str, step: Dict[str, Any]) -> None:

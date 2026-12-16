@@ -7,6 +7,32 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: the closure's relaxed equations are recorded (C42 round 10, item e; the last "not done" of round 5).**
+  `ymf.dispersion.resolve` adds to each auxiliary an `equation` (`form: transport`, `relaxes_to`, `length`) and the block a
+  `relaxation` summary, from what the roles already mean (written with the spec's own names), so `split_problem` and a reader
+  see which equation each of hη, hw, hβ solves. No new key in a spec, no change to an archive's key; no closure/archive module
+  edited (`dispersion.py` only). Read as "relaxed" = the hyperbolic relaxation of the dispersive family; the rate
+  `LAMBDA_MGN` and the momentum sources stay the solver's. `tests/test_dispersion.py`.
+- **2026-12-16: `trace`, normal/tangential components and `only` in one system are refused by design (C42 round 10, item d).**
+  cekees's decision 5 (the round-9 decision for `trace`, extended). `adr_problem`'s message now names which of the three it is,
+  why it has no meaning in one system, and points at `split_problem` on a split discretization; documented in
+  problem-specification.md (boundary conditions). The old wording ("runs in a split discretization's solver") is gone from
+  the message; four tests were reworded and `test_each_refusal_says_why_and_points_at_split_problem` added.
+- **2026-12-16: the pin and the 1e-12 of RDLS (C42 round 10, item c).** `pin: {unknown, within}` on a sub-problem (dofs whose
+  starting value is within `within` of zero keep it; a recorded constraint, not a weak-form term) and `regularize: {norm: {by:
+  derivative_shift, width}}` (value exact, derivative `v/(norm(v) + width)`, Proteus's `dH` denominator). The shifted
+  derivative `S ∇φ/(|∇φ| + 1e-12)` is printed as the generator's hand-written one. `tests/test_pin_and_norm_shift.py`.
+- **2026-12-16: RDLS background diffusion as a word (C42 round 10, item b).** `stabilization: {background_diffusion: {factor,
+  of, beyond}}`: the viscosity `factor h_e` where `|of| > beyond`. Resolved by `ymf.stabilization` (all three keys required, factor
+  >= 0, not for the graph/entropy methods), checked on load, carried by the archive; `split_problem` adds the numpy `coefficient`
+  and `mesh_symbols: [h_e]` to the sub-problem's `stabilization`, byte for byte the expression the C19 generator wrote
+  (`make_inputs.rdls_proteus`); the UFL emitter refuses it. `tests/test_background_diffusion.py`.
+- **2026-12-16: the cut-cell word reaches the iterate (C42 round 10, item a).** `regularize: {heaviside: {by: exact_cut_cells}}`
+  accepts an argument that adds the sub-problem's unknowns to its fields with constant coefficients (`heaviside(φ + φc)`,
+  MCorr's `useExact`). `split_problem` reads two per-point fields `via: driver`, `H_φ_φc` and the surface Dirac `D_φ_φc`
+  (`derivative_of: H_φ_φc`), with `r = (H - χh) θ` and `dr = D θ` by the chain rule, and records `derivative: surface_dirac`.
+  A non-linear argument, a coordinate or a gradient is refused by name. The C19 generator's `exact_iterate` wrote this by hand
+  (HANDOFF 12-12). `tests/test_driver_fields.py`.
 - **2026-12-09: a spec as UFL forms (C53 round 1).** `ymf.symbolic.ufl.forms(doc, discretization)` writes the ADR
   classification as a UFL residual `F(u; w)` and `J = derivative(F, u)` (extra `ymf[ufl]` = `fenics-ufl`, pure Python):
   Galerkin (backward Euler, steady without a time interval, Dirichlet as data, Neumann and Robin as boundary
@@ -427,6 +453,16 @@ rediscover why a thing is the way it is. Open gaps are in
 
   `mesh_generation` and `roughness_source` stay for now: `ymf.data_sources`
   reads them, and whether that module stays is a separate decision.
+
+## 2026-12
+
+- **2026-12-16: an archive holds one instant per time; a hot start that reaches a
+  time replaces it** (C27 round 6, cekees's decision 7). `read_ymf`,
+  `canonicalize_approximation`, `add_instant` and `parse_xdmf_domain` keep the later
+  of two instants at one time, in the earlier one's place and whole, and the
+  domain records it as `replaced_instants: [{time, count}]`.
+  `validate_approximation` refuses a domain with two instants at one time.
+  Times compare exactly. `collapse_repeated_times` is the function.
 
 ## 2026-10
 
