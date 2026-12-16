@@ -88,6 +88,15 @@ turn an inline `discrete` block into a `MeshYmfDomain`, and the dispatch is
 in `DomainYMF.py`, which #186 owns. Until it lands, Proteus refuses a
 `discrete` block it cannot read, as before.
 
+**Recorded 2026-12-16 (C27 round 6): `discrete` domains solve.** cekees/proteus#186 landed
+and `DomainYMF.py` dispatches an inline or HDF5-referenced `discrete` block to
+`MeshYmfDomain`. Proteus `test/mesh_tests/test_discrete_domain.py` (9 passed in 0.23 s,
+against this ymf branch) shows the block gives the mesh its file holds, the boundary
+tags, and, posed through `ADRProblem`, the solution the file does bit for bit
+(`test_a_discrete_triangle_mesh_is_the_mesh_its_file_holds`); a quadrilateral mesh and a
+periodic condition on a discrete mesh are refused (ymf `tests/test_discrete_domains.py`, in
+the 1312 passed).
+
 The proposal, kept for the record: **keep them carried and refused, and make the refusal useful.**
 The only consumer is `TriangulatedSurfaceDomain`, a surface. A volume mesh in
 the document would have to be written out as `.node/.ele` (or `.msh`) and read
@@ -125,6 +134,12 @@ After meshing, assert that every keyed node has a partner, and fail with the
 count if not; this check is cheap and is the one that catches (3) being wrong.
 Non-axis-aligned or rotational periodicity is out of scope: it needs a shift
 vector per pair rather than a snapped coordinate, and nobody has asked.
+**Closed 2026-12-16 (C27 round 6): off-axis periodic stays out of scope.** A
+periodic region must name the two faces of one axis; a slanted pair is refused
+at posing with "contains no pair of opposite faces"
+(`tests/test_periodic_regions.py::test_periodic_off_axis_is_out_of_scope_and_refused`).
+Reopen it only with a shift vector per pair in the schema and a partner map in
+Proteus, as a new design note.
 Periodic on a `file` domain is out of scope for the same reason plus Gmsh's
 `Periodic` constraint, which Proteus's reader does not carry.
 

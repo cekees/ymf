@@ -89,3 +89,19 @@ def test_split_problem_checks_the_faces_too():
     entry["subproblems"] = [{"name": "one", "solves": ["poisson"]}]
     (sub,) = split_problem(doc, entry["name"])["subproblems"]
     assert [c["axes"] for c in sub["boundary_conditions"] if c["type"] == "periodic"] == [[0]]
+
+
+#: a parallelogram whose left and right sides are slanted: periodic along a shift vector (1, 0.5)
+SLANTED = {
+    "kind": "piecewise_linear", "dimension": 2,
+    "vertices": [[0.0, 0.0], [4.0, 0.0], [5.0, 1.0], [1.0, 1.0]],
+    "segments": [[0, 1], [1, 2], [2, 3], [3, 0]],
+}
+
+
+def test_periodic_off_axis_is_out_of_scope_and_refused():
+    """Closed 2026-12-16 (design/domains-beyond-box.md section 4): a periodic pair is the faces of one axis, which
+    the translation along that axis maps onto each other. A slanted pair needs a shift vector per pair and is
+    not built; the posing says so rather than pairing nodes that do not match."""
+    with pytest.raises(SymbolicError, match="no pair of opposite faces"):
+        adr_problem(_periodic(SLANTED, ends="x = 0.5 * y or x = 4 + 0.5 * y"))
