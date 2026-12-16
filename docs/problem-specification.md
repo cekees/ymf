@@ -228,7 +228,13 @@ periodic. `adr_problem` (one system) carries both, the same way (round 9): its `
 entries gain `part` and `excluding` (code, beside `where` or `flags`) when the spec has them, a vector's Cartesian
 component gives the entry of that component alone (`v_0` for `x`) with a scalar value, and an entry of a spec without
 either has exactly the keys it had. A condition on the normal or tangential part of a vector, `only` inflow or
-outflow, and a `trace` stay a split discretization's.
+outflow, and a `trace` are **refused in one system, by design** (cekees's decision, 2026-12-16): a normal or
+tangential component needs the boundary's normal, which a condition on Cartesian components does not carry; `only` inflow
+or outflow depends on the sign of `v·n` of another unknown's solution; a `trace` is another sub-problem's boundary values and
+one system has no other sub-problem. `adr_problem` raises a `SymbolicError` that names which of the three it is, says why, and
+points at `split_problem` on a split discretization (sub-problems), whose solver runs them. Nothing here is a gap to close: a
+spec that needs one is a split spec. `expanded from` names the condition set's word (`slip`, `inflow`) when the refused
+condition came from one.
 
 ```yaml
 # Poisson, the value on part of the side x = 0, no flux elsewhere
@@ -258,7 +264,7 @@ Dirichlet, `inflow` and `characteristic` only, whole fields (no
 and no `value`, to every sub-problem that solves the variable except `via`
 itself, which has its own values; a `via` that is no sub-problem of the
 discretization, or is solved later than a `current_step` read, is refused.
-`adr_problem` runs none.
+`adr_problem` refuses it by design (see above).
 
 **Condition sets.** What a free-slip wall or an open top means is part of
 the model: written once there, over its own unknowns and coefficients, and

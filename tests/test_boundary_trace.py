@@ -82,7 +82,7 @@ def test_one_adr_system_runs_no_trace():
     bc.pop("value", None)
     bc.pop("formula", None)
     bc["trace"] = {"via": "x", "at": "previous_step"}
-    with pytest.raises(SymbolicError, match="another sub-problem's trace as its value runs in a split"):
+    with pytest.raises(SymbolicError, match="another sub-problem's trace as its value is refused in one ADR system, by design"):
         adr_problem(doc)
 
 

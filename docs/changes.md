@@ -7,6 +7,11 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: `trace`, normal/tangential components and `only` in one system are refused by design (C42 round 10, item d).**
+  cekees's decision 5 (the round-9 decision for `trace`, extended). `adr_problem`'s message now names which of the three it is,
+  why it has no meaning in one system, and points at `split_problem` on a split discretization; documented in
+  problem-specification.md (boundary conditions). The old wording ("runs in a split discretization's solver") is gone from
+  the message; four tests were reworded and `test_each_refusal_says_why_and_points_at_split_problem` added.
 - **2026-12-16: the pin and the 1e-12 of RDLS (C42 round 10, item c).** `pin: {unknown, within}` on a sub-problem (dofs whose
   starting value is within `within` of zero keep it; a recorded constraint, not a weak-form term) and `regularize: {norm: {by:
   derivative_shift, width}}` (value exact, derivative `v/(norm(v) + width)`, Proteus's `dH` denominator). The shifted

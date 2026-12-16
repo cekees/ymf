@@ -631,15 +631,22 @@ def adr_problem(doc: Dict[str, Any], hamiltonian_gradients=()) -> Dict[str, Any]
                 "dirichlet condition is (the boundary integral carries the others)"
                 % (bc["region"], bc["type"]))
         if restricted:
-            what = ("on the %s component" % bc["component"] if bc.get("component") else
-                    "only on %s" % bc["only"].replace("_", " ") if bc.get("only") else
+            # refused by design (cekees decision 5, 2026-12-16): none of these has a meaning in one system
+            why = {"component": "a rotated component (normal or tangential) needs the boundary's normal, which a "
+                                "condition on a vector's Cartesian components does not carry",
+                   "only": "a restriction to inflow or outflow depends on the sign of v·n of another unknown's solution",
+                   "trace": "a trace is another sub-problem's boundary values and one system has no other sub-problem"}
+            kind = next(k for k in ("component", "only", "trace") if k in restricted)
+            what = ("on the %s component" % bc["component"] if kind == "component" else
+                    "only on %s" % bc["only"].replace("_", " ") if kind == "only" else
                     "with another sub-problem's trace as its value")
             raise SymbolicError(
-                "boundary condition on %s: a %s condition %s%s runs in a split "
-                "discretization's solver, not in one ADR system"
+                "boundary condition on %s: a %s condition %s%s is refused in one ADR system, by design: %s. "
+                "State the model as a split discretization (sub-problems) and read it with split_problem, "
+                "whose solver runs it"
                 % (bc["region"], bc["type"], what,
                    " (expanded from %s)" % bc["expanded_from"]["type"]
-                   if (bc.get("expanded_from") or {}).get("type") else ""))
+                   if (bc.get("expanded_from") or {}).get("type") else "", why[kind]))
         name = bc["variable"]
         if name not in ranks:
             raise SymbolicError("boundary condition on %s: %s is not an unknown%s"
