@@ -428,6 +428,16 @@ rediscover why a thing is the way it is. Open gaps are in
   `mesh_generation` and `roughness_source` stay for now: `ymf.data_sources`
   reads them, and whether that module stays is a separate decision.
 
+## 2026-12
+
+- **2026-12-16: an archive holds one instant per time; a hot start that reaches a
+  time replaces it** (C27 round 6, cekees's decision 7). `read_ymf`,
+  `canonicalize_approximation`, `add_instant` and `parse_xdmf_domain` keep the later
+  of two instants at one time, in the earlier one's place and whole, and the
+  domain records it as `replaced_instants: [{time, count}]`.
+  `validate_approximation` refuses a domain with two instants at one time.
+  Times compare exactly. `collapse_repeated_times` is the function.
+
 ## 2026-10
 
 - **2026-10-27: a hot start repeating a time replaces.** The two open
