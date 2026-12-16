@@ -59,8 +59,13 @@ def test_the_shifted_norm_keeps_the_value_and_shifts_the_derivative():
     plain = _split(load_ymf(POROUS))["rdls"]["adr"]["equations"][0]["hamiltonian"]
     shifted = _split(_doc(norm={"by": "derivative_shift", "width": "1e-12"}))["rdls"]["adr"]["equations"][0]["hamiltonian"]
     assert "+ 1e-12" in shifted["dH"]["φ"][0] and "+ 1e-12" not in plain["dH"]["φ"][0]
-    # numerically: equal to the plain derivative away from a vanishing gradient, finite at it
-    import numpy
+
+
+def test_the_shifted_norm_evaluates_as_proteus_does():
+    """Equal to the plain derivative away from a vanishing gradient, finite at it (numpy: not in ymf[symbolic] alone)."""
+    numpy = pytest.importorskip("numpy")
+    plain = _split(load_ymf(POROUS))["rdls"]["adr"]["equations"][0]["hamiltonian"]
+    shifted = _split(_doc(norm={"by": "derivative_shift", "width": "1e-12"}))["rdls"]["adr"]["equations"][0]["hamiltonian"]
     env = {"numpy": numpy, "φs": 0.3, "h": 0.1, "grad_φ_0": 0.6, "grad_φ_1": 0.8}
     a, b = (eval(code, {}, env) for code in (plain["dH"]["φ"][0], shifted["dH"]["φ"][0]))
     assert abs(a - b) < 1e-11 * abs(a)
