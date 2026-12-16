@@ -1163,6 +1163,13 @@ dispersion:
     - {name: hβ, role: relaxed_bed_flux, units: m2/s}     # initial 0, boundary data of q
 ```
 
+`split_problem` records the **relaxed equations** of the closure in the sub-problem's `dispersion`: each auxiliary is
+transported with the flow and relaxes toward the value the elliptic problem would give, over the closure's relaxation length
+(`element_size`): `auxiliaries[i].equation = {form: transport, relaxes_to, length}` and `relaxation = {form, length,
+equations: {hη: "h^2", hw: "h^2 ∇·u + (3/2) hβ", hβ: "q·∇Z"}}`, written with the names the spec gave the auxiliaries. They
+are what the roles mean, recorded where a dispatcher or generator reads them; a spec does not state them and its archive key
+does not change. The relaxation rate (proteus's `LAMBDA_MGN`, 1) and the sources of the momentum equations are the solver's.
+
 **Quadrature** (`quadrature: {degree: 3}` on a discretization of the mesh method): the degree the element and facet
 quadrature integrates exactly. Stated, it is part of the input (another degree is another output, keyed apart) and
 `ymf.discretizations.quadrature_degree` reads it; absent, the solver chooses its own and records it. A solver whose

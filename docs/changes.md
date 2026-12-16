@@ -7,6 +7,12 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: the closure's relaxed equations are recorded (C42 round 10, item e; the last "not done" of round 5).**
+  `ymf.dispersion.resolve` adds to each auxiliary an `equation` (`form: transport`, `relaxes_to`, `length`) and the block a
+  `relaxation` summary, from what the roles already mean (written with the spec's own names), so `split_problem` and a reader
+  see which equation each of hη, hw, hβ solves. No new key in a spec, no change to an archive's key; no closure/archive module
+  edited (`dispersion.py` only). Read as "relaxed" = the hyperbolic relaxation of the dispersive family; the rate
+  `LAMBDA_MGN` and the momentum sources stay the solver's. `tests/test_dispersion.py`.
 - **2026-12-16: `trace`, normal/tangential components and `only` in one system are refused by design (C42 round 10, item d).**
   cekees's decision 5 (the round-9 decision for `trace`, extended). `adr_problem`'s message now names which of the three it is,
   why it has no meaning in one system, and points at `split_problem` on a split discretization; documented in
