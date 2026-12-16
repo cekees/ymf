@@ -402,6 +402,9 @@ def _checked_method(resolved: Dict[str, Any]) -> Dict[str, Any]:
     method = resolved["method"]
     if method in _REFUSED_METHODS:
         raise UFLRefusal("method %s: %s" % (method, _REFUSED_METHODS[method]))
+    if resolved.get("background_diffusion"):
+        raise UFLRefusal("background_diffusion is a viscosity the solver adds away from a field's zero set (proteus's RDLS); "
+                         "it is not emitted as a UFL form")
     if method == "residual_shock_capturing":
         raise UFLRefusal("residual_shock_capturing alone is a viscosity added to a method; state SUPG or ASGS with "
                          "shock_capturing")

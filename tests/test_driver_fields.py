@@ -95,11 +95,58 @@ def test_the_width_of_exact_cut_cells_is_optional_and_ignored():
     assert with_width["adr"] == _split(_exact(load_ymf(POROUS)))["rdls"]["adr"]
 
 
-def test_exact_cut_cells_of_an_unknown_is_refused():
+def _mcorr_exact(sharp="heaviside", equation=None):
     doc = _driven(load_ymf(POROUS))
-    subproblem(doc, DISC, "mcorr")["regularize"] = {"heaviside": {"by": "exact_cut_cells"}}
-    with pytest.raises(SymbolicError, match="exact_cut_cells, whose argument must be a field the sub-problem reads"):
+    sub = subproblem(doc, DISC, "mcorr")
+    sub["regularize"] = {sharp: {"by": "exact_cut_cells"}}
+    if equation:
+        sub["equation"] = equation
+    return doc
+
+
+def test_exact_cut_cells_of_a_field_plus_the_unknown_is_two_fields_and_the_chain_rule():
+    """C42 r10 (a): MCorr's useExact. The Heaviside of the iterate phi + phic is a per-point H, its derivative along the
+    argument a per-point surface Dirac D, and dr = theta D by the chain rule (the 12-12 generator input wrote this by hand)."""
+    split = _split(_mcorr_exact())["mcorr"]
+    eq = split["adr"]["equations"][0]
+    assert eq["reaction"]["r"] == "(-χh + H_φ_φc)*θ"
+    assert eq["reaction"]["dr"] == {"φc": "D_φ_φc*θ"}
+    assert eq["reaction"]["depends_on"] == {"φc": "linear"}
+    assert split["reads"]["H_φ_φc"] == {"at": "current_step", "via": "driver", "of": "φc + φ", "components": ["H_φ_φc"]}
+    assert split["reads"]["D_φ_φc"] == {"at": "current_step", "via": "driver", "of": "φc + φ", "components": ["D_φ_φc"],
+                                        "derivative_of": "H_φ_φc"}
+    assert "H_φ" not in split["reads"]                    # χh = heaviside(φ) is another sub-problem's, not read here
+    assert split["regularized"] == {"heaviside": {"by": "exact_cut_cells", "derivative": "surface_dirac", "of": "φc + φ"}}
+
+
+def test_the_exact_sign_of_the_iterate_is_two_h_minus_one():
+    split = _split(_mcorr_exact("sign", "θ sign(φ + φc) − ∇·(εd ∇φc) = 0"))["mcorr"]
+    reaction = split["adr"]["equations"][0]["reaction"]
+    assert reaction["r"] == "(2*H_φ_φc - 1)*θ" and reaction["dr"] == {"φc": "2*D_φ_φc*θ"}
+
+
+def test_the_exact_heaviside_of_the_iterate_leaves_the_other_sub_problems_alone():
+    split = _split(_mcorr_exact())
+    assert "H_φ_φc" not in str(split["vof"]["reads"]) and split["rdls"]["regularized"] == _split(_driven(load_ymf(POROUS)))["rdls"]["regularized"]
+
+
+@pytest.mark.parametrize("argument, why", [
+    ("φ + φc^2", "not linear in φc"),
+    ("φ + x φc", "not linear in φc"),
+    ("φ + x", "coordinate"),
+    ("φ + φc φ", "a product with a field"),
+])
+def test_exact_cut_cells_refuses_an_argument_it_cannot_fit(argument, why):
+    doc = _mcorr_exact(equation="θ (heaviside(%s) − χh) − ∇·(εd ∇φc) = 0" % argument)
+    with pytest.raises(SymbolicError, match="exact_cut_cells, whose argument must be a known field"):
         _split(doc)
+
+
+def test_exact_cut_cells_of_a_known_sum_is_one_field_without_a_dirac():
+    doc = _mcorr_exact(equation="θ (heaviside(φ + χh) − χh) − ∇·(εd ∇φc) = 0")
+    split = _split(doc)["mcorr"]
+    assert "H_φ_χh" in split["reads"] and not any(k.startswith("D_") for k in split["reads"])
+    assert "derivative" not in split["regularized"]["heaviside"]
 
 
 def test_a_width_is_still_needed_by_the_smoothed_words():

@@ -172,3 +172,31 @@ def test_the_dispersion_survives_the_archive_and_is_part_of_its_key(tmp_path):
     changed = load_ymf(CIRCULAR)
     _gn(changed)["dispersion"]["auxiliaries"][1]["initial"] = "0.5"
     assert closure.input_digest(changed, GN, realization) != digest
+
+
+# --- the relaxed equations (C42 round 10, item e) ----------------------------------------------------------------
+
+def test_each_auxiliary_records_its_relaxed_equation():
+    out = resolve(BLOCK)
+    assert out["relaxation"] == {"form": "transport", "length": "element_size", "equations": {
+        "hη": "h^2", "hw": "h^2 ∇·u + (3/2) hβ", "hβ": "q·∇Z"}}
+    assert {a["name"]: a["equation"] for a in out["auxiliaries"]}["hw"] == {
+        "form": "transport", "relaxes_to": "h^2 ∇·u + (3/2) hβ", "length": "element_size"}
+
+
+def test_the_relaxed_equation_uses_the_names_the_spec_gave():
+    block = _block(auxiliaries=[{"name": "E", "role": "relaxed_depth"}, {"name": "W", "role": "relaxed_divergence"},
+                                {"name": "B", "role": "relaxed_bed_flux"}])
+    assert resolve(block)["relaxation"]["equations"] == {"E": "h^2", "W": "h^2 ∇·u + (3/2) B", "B": "q·∇Z"}
+
+
+def test_the_split_problem_carries_the_relaxed_equations(circular):
+    (gn,) = split_problem(circular, GN)["subproblems"]
+    assert gn["dispersion"]["relaxation"]["equations"]["hw"] == "h^2 ∇·u + (3/2) hβ"
+
+
+def test_the_relaxed_equations_are_recorded_not_stated():
+    """They are what the roles already mean, so a spec does not write them (the key of an archive hashes what it wrote)."""
+    with pytest.raises(DispersionError, match="no key relaxation"):
+        resolve(_block(relaxation={"form": "transport"}))
+    assert resolve(copy.deepcopy(BLOCK)) == resolve(BLOCK)

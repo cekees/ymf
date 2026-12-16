@@ -159,8 +159,8 @@ def _check_equations(doc: Dict[str, Any]) -> None:
             raise YmfReferenceError("model.strong_form.%s" % exc) from exc
 
 
-#: sharp functions of the notation a discretization may regularize
-SHARP_FUNCTIONS = ("heaviside", "sign", "inverse")
+#: functions of the notation a discretization may regularize (the sharp ones, and norm, whose derivative is not defined at 0)
+SHARP_FUNCTIONS = ("heaviside", "sign", "inverse", "norm")
 
 
 def _check_regularize(rules: Dict[str, Any], unknowns, where: str) -> None:
@@ -279,6 +279,9 @@ def _check_split(doc: Dict[str, Any], entry: Dict[str, Any]) -> None:
                                           "no sub-problem introduces a carrier of it"))
         if "for" in s:
             _check(s["for"], sorted(set(unknowns) | set(introduced)), here + ".for",
+                   "model or introduced unknown")
+        if "pin" in s:
+            _check(s["pin"]["unknown"], sorted(set(unknowns) | set(introduced)), here + ".pin.unknown",
                    "model or introduced unknown")
         _check_regularize(s.get("regularize"), set(unknowns) | set(introduced), here)
         for field in s.get("writes_back") or {}:

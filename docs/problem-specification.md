@@ -228,7 +228,13 @@ periodic. `adr_problem` (one system) carries both, the same way (round 9): its `
 entries gain `part` and `excluding` (code, beside `where` or `flags`) when the spec has them, a vector's Cartesian
 component gives the entry of that component alone (`v_0` for `x`) with a scalar value, and an entry of a spec without
 either has exactly the keys it had. A condition on the normal or tangential part of a vector, `only` inflow or
-outflow, and a `trace` stay a split discretization's.
+outflow, and a `trace` are **refused in one system, by design** (cekees's decision, 2026-12-16): a normal or
+tangential component needs the boundary's normal, which a condition on Cartesian components does not carry; `only` inflow
+or outflow depends on the sign of `v·n` of another unknown's solution; a `trace` is another sub-problem's boundary values and
+one system has no other sub-problem. `adr_problem` raises a `SymbolicError` that names which of the three it is, says why, and
+points at `split_problem` on a split discretization (sub-problems), whose solver runs them. Nothing here is a gap to close: a
+spec that needs one is a split spec. `expanded from` names the condition set's word (`slip`, `inflow`) when the refused
+condition came from one.
 
 ```yaml
 # Poisson, the value on part of the side x = 0, no flux elsewhere
@@ -258,7 +264,7 @@ Dirichlet, `inflow` and `characteristic` only, whole fields (no
 and no `value`, to every sub-problem that solves the variable except `via`
 itself, which has its own values; a `via` that is no sub-problem of the
 discretization, or is solved later than a `current_step` read, is refused.
-`adr_problem` runs none.
+`adr_problem` refuses it by design (see above).
 
 **Condition sets.** What a free-slip wall or an open top means is part of
 the model: written once there, over its own unknowns and coefficients, and
@@ -1116,9 +1122,32 @@ as the smoothed words) states Proteus's `useExact` redistancing and mass correct
 `a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the
 element's nodal values of `a`) and are the sharp `±1` on the others; there is no width (one may be written and is not
 read). `a` is no pointwise function, so the solver supplies the integral as a field `H_a` the split reads `via: driver`
-(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument must be a
-field the sub-problem reads, not an unknown (a derivative of the element's fit in `u` is not what the weak form
-differentiates): MCorr's own `useExact`, the exact Heaviside of `φ + φc`, is not stated by it.
+(`reads: {H_φs: {at, via: driver, of: φs, components: [H_φs]}}`), and `sign(a)` is `2 H_a − 1`. The argument is a
+field the sub-problem reads, or a sum of such fields and the sub-problem's own unknowns with constant coefficients
+(`heaviside(φ + φc)`: MCorr's `useExact`, the cut cells of the iterate). With an unknown in the argument `H` is a function of
+the iterate, not of the point, so the solver supplies two fields (`H_φ_φc` and `D_φ_φc`, named by the fields and unknowns of the
+argument): `H`, and the surface Dirac over the gradient of the argument, `D`, which is the derivative of `H` along the argument
+(`D = δ(a) / max(|∇a|, tiny)`, the solver's own regularized quotient). The chain rule does the rest: for `θ (heaviside(φ + φc) − χh)`
+the reaction is `r = (H_φ_φc − χh) θ` and `dr = {φc: D_φ_φc θ}`. The split records `regularized: {heaviside: {by: exact_cut_cells,
+derivative: surface_dirac, of: "φc + φ"}}` and reads `D_φ_φc` with `derivative_of: H_φ_φc`. An argument that is not linear in
+the unknowns, or holds a coordinate or a gradient, is refused by name: no per-element fit of it exists.
+
+**A viscosity away from the interface.** `stabilization: {background_diffusion: {factor: 0.01, of: φs, beyond: 2 εr}}` (any
+method, alone or beside `shock_capturing`; not the graph or entropy methods) states Proteus's RDLS `backgroundDiffusionFactor`: a
+viscosity `factor h_e` (`h_e` the element diameter, a mesh symbol the solver supplies) where `|of| > beyond`, `of` a field the
+sub-problem reads and `beyond` an expression of its binds (`2 εr` with `εr = 0.75 h` is `1.5 h`). It is a stabilization, not a
+term of the equation, so the ADR form is unchanged; `split_problem` records the block with `coefficient`, the isotropic
+viscosity as one numpy expression (`0.01*h_e*numpy.select([numpy.less(1.5*h, numpy.absolute(φs)),True], [1,0], default=numpy.nan)`)
+and `mesh_symbols: [h_e]`, which a kernel generator states as a diffusion term. `factor`, `of` and `beyond` are all required; a
+field the sub-problem does not read, or a negative factor, is refused. `ymf.symbolic.ufl.forms` refuses it by name.
+
+**A pin, and a shifted norm (the rest of Proteus's RDLS).** A sub-problem may hold dofs at their starting value:
+`pin: {unknown: φ, within: εr}` (`to: start_value`, the only choice) says that every dof of `φ` whose value at the start of the
+solve is within `εr` of zero (`εr` any expression of the sub-problem's binds) keeps it. It is a constraint on dofs, a row operation
+of the solve, not a term of the weak form: the ADR form is unchanged and `split_problem` records `pin: {unknown, within (code),
+to}`. The unknown must be a scalar the sub-problem solves. `regularize: {norm: {by: derivative_shift, width: 1e-12}}` keeps the
+value of `norm(v)` and makes its derivative `v / (norm(v) + width)`, Proteus's `dH = S ∇u / (|∇u| + 1e-12)`: the redistancing
+Jacobian has no vanishing denominator where `∇u = 0`, which the plain derivative `v / norm(v)` does. The width is required.
 
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure
@@ -1133,6 +1162,13 @@ dispersion:
     - {name: hw, role: relaxed_divergence, units: m2/s}   # initial 0, boundary data of h (`initial:` to state another)
     - {name: hβ, role: relaxed_bed_flux, units: m2/s}     # initial 0, boundary data of q
 ```
+
+`split_problem` records the **relaxed equations** of the closure in the sub-problem's `dispersion`: each auxiliary is
+transported with the flow and relaxes toward the value the elliptic problem would give, over the closure's relaxation length
+(`element_size`): `auxiliaries[i].equation = {form: transport, relaxes_to, length}` and `relaxation = {form, length,
+equations: {hη: "h^2", hw: "h^2 ∇·u + (3/2) hβ", hβ: "q·∇Z"}}`, written with the names the spec gave the auxiliaries. They
+are what the roles mean, recorded where a dispatcher or generator reads them; a spec does not state them and its archive key
+does not change. The relaxation rate (proteus's `LAMBDA_MGN`, 1) and the sources of the momentum equations are the solver's.
 
 **Quadrature** (`quadrature: {degree: 3}` on a discretization of the mesh method): the degree the element and facet
 quadrature integrates exactly. Stated, it is part of the input (another degree is another output, keyed apart) and
