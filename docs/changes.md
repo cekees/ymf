@@ -7,6 +7,10 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-16: the pin and the 1e-12 of RDLS (C42 round 10, item c).** `pin: {unknown, within}` on a sub-problem (dofs whose
+  starting value is within `within` of zero keep it; a recorded constraint, not a weak-form term) and `regularize: {norm: {by:
+  derivative_shift, width}}` (value exact, derivative `v/(norm(v) + width)`, Proteus's `dH` denominator). The shifted
+  derivative `S ∇φ/(|∇φ| + 1e-12)` is printed as the generator's hand-written one. `tests/test_pin_and_norm_shift.py`.
 - **2026-12-16: RDLS background diffusion as a word (C42 round 10, item b).** `stabilization: {background_diffusion: {factor,
   of, beyond}}`: the viscosity `factor h_e` where `|of| > beyond`. Resolved by `ymf.stabilization` (all three keys required, factor
   >= 0, not for the graph/entropy methods), checked on load, carried by the archive; `split_problem` adds the numpy `coefficient`

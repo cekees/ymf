@@ -119,7 +119,7 @@ SPLIT = ("solution_paths", "discretizations", ("level_set_five",))
     (_set(SPLIT + ("binds",), {"g": {"value": 1.0}}),
      "g is already a name in the model"),
     (_set(SPLIT + ("regularize",), {"sqrt": {"by": "smooth"}}),
-     "only heaviside, sign, inverse are regularized"),
+     "only heaviside, sign, inverse, norm are regularized"),
     (_set(SPLIT + ("regularize",), {"inverse": {"by": "wet_dry_cutoff", "width": "h"}}),
      "say which unknown's reciprocal"),
     (_set(SPLIT + ("regularize",), {"inverse": {"by": "wet_dry_cutoff", "of": "ρ", "width": "h"}}),

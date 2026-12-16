@@ -1135,6 +1135,14 @@ viscosity as one numpy expression (`0.01*h_e*numpy.select([numpy.less(1.5*h, num
 and `mesh_symbols: [h_e]`, which a kernel generator states as a diffusion term. `factor`, `of` and `beyond` are all required; a
 field the sub-problem does not read, or a negative factor, is refused. `ymf.symbolic.ufl.forms` refuses it by name.
 
+**A pin, and a shifted norm (the rest of Proteus's RDLS).** A sub-problem may hold dofs at their starting value:
+`pin: {unknown: φ, within: εr}` (`to: start_value`, the only choice) says that every dof of `φ` whose value at the start of the
+solve is within `εr` of zero (`εr` any expression of the sub-problem's binds) keeps it. It is a constraint on dofs, a row operation
+of the solve, not a term of the weak form: the ADR form is unchanged and `split_problem` records `pin: {unknown, within (code),
+to}`. The unknown must be a scalar the sub-problem solves. `regularize: {norm: {by: derivative_shift, width: 1e-12}}` keeps the
+value of `norm(v)` and makes its derivative `v / (norm(v) + width)`, Proteus's `dH = S ∇u / (|∇u| + 1e-12)`: the redistancing
+Jacobian has no vanishing denominator where `∇u = 0`, which the plain derivative `v / norm(v)` does. The width is required.
+
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure
 that supplies them and the auxiliary unknowns it introduces:

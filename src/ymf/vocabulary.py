@@ -338,6 +338,8 @@ REGULARIZATIONS: Dict[str, str] = {
                        "own unknowns with constant coefficients (`heaviside(φ + φc)`, the iterate): the solver then also "
                        "supplies the surface Dirac D_<...> over the argument's gradient, the derivative of H along it",
     "wet_dry_cutoff": "1/h -> 2h/(h² + max(h, hε)²)",
+    "derivative_shift": "norm(v) keeps its value, and its derivative is v/(norm(v) + width): a Jacobian denominator that "
+                        "cannot vanish where v = 0 (proteus RDLS: |∇u| + 1e-12)",
 }
 
 BINDING_MEANINGS: Dict[str, str] = {

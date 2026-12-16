@@ -254,6 +254,9 @@ SubproblemDef = Map({
     # what it hands back: name -> replace | add | mass_quadrature | ...
     Optional("writes_back"): MapPattern(Str(), Str()),
     Optional("pseudo_time"): Enum(["steady"]),
+    # dofs held at their starting value: those of `unknown` whose starting value is within `within` (an expression of
+    # the sub-problem's binds) of zero: proteus's RDLS interface pin. A constraint on dofs, not a term of the weak form.
+    Optional("pin"): Map({"unknown": Str(), "within": Str(), Optional("to"): Enum(["start_value"])}),
     Optional("spin_up"): Bool(),
     # what it does, a word of ymf.vocabulary.ROLES for the model's family;
     # read from the structure above and written by closure, so a stated

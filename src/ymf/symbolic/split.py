@@ -62,6 +62,28 @@ def wet_dry_inverse(h, eps):
     return 2 * h / (h ** 2 + sympy.Max(h, eps) ** 2)
 
 
+_SHIFTED_NORMS: Dict[Any, Any] = {}
+
+
+def shifted_norm(v, shift):
+    """``norm(v)`` whose derivative is ``v_k / (norm(v) + shift)`` (proteus's RDLS ``dH``, ``|∇u| + 1e-12``): the value is the
+    exact Euclidean norm, only the derivative is shifted, so the Jacobian's denominator cannot vanish where ``∇u = 0``. A
+    scalar's norm is its absolute value, left as it is."""
+    if not isinstance(v, sympy.MatrixBase):
+        return sympy.Abs(v)
+    if v.shape[1] != 1:
+        raise ValueError("norm needs a vector, got a %dx%d tensor" % v.shape)
+    key = sympy.sympify(shift)
+    if key not in _SHIFTED_NORMS:
+        def value(self):
+            return sympy.sqrt(sum(a ** 2 for a in self.args))
+
+        def fdiff(self, argindex=1):
+            return self.args[argindex - 1] / (value(self) + key)
+        _SHIFTED_NORMS[key] = type("ShiftedNorm", (sympy.Function,), {"fdiff": fdiff, "_ymf_value": value})
+    return _SHIFTED_NORMS[key](*list(v))
+
+
 #: sharp function -> {regularization name: f(argument, width)}; ``inverse``
 #: is the reciprocal of the unknown its rule names (``of``), not a function
 #: of the notation: every negative power ``h^(-k)`` is read as ``(1/h)_ε^k``
@@ -69,6 +91,7 @@ REGULARIZATIONS = {
     "heaviside": {"smoothed_heaviside": smoothed_heaviside, "exact_cut_cells": None},
     "sign": {"smoothed_sign": smoothed_sign, "exact_cut_cells": None},
     "inverse": {"wet_dry_cutoff": wet_dry_inverse},
+    "norm": {"derivative_shift": shifted_norm},
 }
 
 #: the regularization that is not a function of the point: ``heaviside(a)`` and ``sign(a)`` of a field ``a`` the
@@ -163,6 +186,22 @@ def _background_diffusion(block, known, bound, dim, where):
     code = ("%r*h_e*numpy.select([numpy.less(%s, numpy.absolute(%s)),True], [1,0], default=numpy.nan)"
             % (block["factor"], to_code(beyond), block["of"]))
     return dict(block, coefficient=code, mesh_symbols=["h_e"])
+
+
+def _pin(pin, own, bound, dim, where):
+    """``pin: {unknown, within}``: the dofs of ``unknown`` whose starting value is within ``within`` of zero keep that value.
+    Plain data for the solver: ``{unknown, within (code over the binds and mesh symbols), to}``. A constraint on dofs (a row
+    operation of the solve), not a term of the weak form, so the ADR form is unchanged."""
+    if pin["unknown"] not in own:
+        raise SymbolicError("%s: pin.unknown is %r, which the sub-problem does not solve (it solves %s)"
+                            % (where, pin["unknown"], ", ".join(own) or "nothing"))
+    if own[pin["unknown"]] != 0:
+        raise SymbolicError("%s: pin.unknown %s is a vector; a pin holds a scalar's dofs" % (where, pin["unknown"]))
+    try:
+        within = parse_expression(pin["within"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: pin.within: %s" % (where, exc)) from exc
+    return {"unknown": pin["unknown"], "within": to_code(within), "to": pin.get("to", "start_value")}
 
 
 def _cut_note(by, cut_fields):
@@ -324,6 +363,8 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
             record["stabilization"] = dict(
                 stabilization, background_diffusion=_background_diffusion(
                     stabilization["background_diffusion"], known, bound, dim, where))
+        if sub.get("pin"):
+            record["pin"] = _pin(sub["pin"], own, bound, dim, where)
         smooth = _regularizations(entry, sub, bound, dim, where)
         cut_fields: Dict[str, Tuple[str, Optional[str]]] = {}
         functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where, [n if r == 0 else "%s_%d" % (n, i) for n, r in own.items() for i in range(dim if r else 1)]) if by == CUT_CELLS else
