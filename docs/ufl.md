@@ -62,7 +62,14 @@ one scalar equation, `ASGS` (= SUPG/PSPG) for a velocity-pressure system. The ta
 momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to `F`:
 
 * scalar: `tau R (v.grad w + div(a grad w) - r' w) dx`, `R = m_t + div(f - a grad phi) + r`;
-* velocity-pressure: `tau_v R_m . (rho (v.grad) w + nu lap w + grad q) dx + tau_p R_c div w dx`;
+* velocity-pressure: `tau_v R_m . (rho (v.grad) w + nu lap w + grad q) dx + tau_p R_c div w dx`, plus, for
+  `advecting_velocity: current` (the default), the transposed term of the conservative flux's adjoint,
+  `tau_v rho v_i R_{m,j} d_j w_i dx` (summed over i, j). Proteus's kernel tests the subgrid error with the adjoint of the
+  *conservative* flux `rho v v`, which has this term; without it dolfinx and Proteus differ in the pressure by 11-15 %
+  (Kovasznay equal order, 16 to 128 cells) and with it by 0.02 % or less. `advecting_velocity: lagged` and
+  `lagged_divergence_free` put `u_n` in the convective test function and drop the term (the lagged velocity is not
+  differentiated, and `lagged_divergence_free` says it is divergence free so the conservative and convective momentum
+  forms coincide); the word is read by ASGS only. It is separate from `lagged`, which is tau's velocity;
 * `shock_capturing` (scalar): `nu_sc grad u . grad w dx`, `nu_sc = factor abs(R) (1/sqrt(gGg + 1e-12))^(2-beta)
   (1/(reference sqrt(G:G + 1e-12)))^(beta-1)` (`element_size`: `factor h abs(R) / (2 abs(grad u))`);
 * `lagged: true` takes the advective velocity of tau from `u_n` (a steady problem's `u_n` is the previous iterate);
@@ -74,7 +81,7 @@ numbers a cell's vertices (the same triangle listed in another order has another
 digits in dolfinx and Firedrake. Compare two solvers with `tau: element_size`, or expect differences of up to 10% in the
 error with the metric tau.
 
-A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, no shock capturing. `J` differentiates
+A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
 
 ## A split discretization
