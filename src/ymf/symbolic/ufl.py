@@ -1473,8 +1473,20 @@ _EQUILATERAL_R = {1: ((1.0,),),
                   3: ((1.0, 0.5, 0.5), (0.0, 3.0 ** 0.5 / 2.0, 3.0 ** 0.5 / 6.0), (0.0, 0.0, 6.0 ** 0.5 / 3.0))}
 
 
+def _sub_cells(cell):
+    """The cell, or the cells of a Firedrake mixed space's cell sequence."""
+    subs = getattr(cell, "cells", None)
+    subs = subs() if callable(subs) else subs
+    return list(subs) if subs else [cell]
+
+
+def _is_simplex(cell) -> bool:
+    simplex = cell.is_simplex
+    return bool(simplex() if callable(simplex) else simplex)
+
+
 def _equilateral_R(domain, dim):
-    if _cellname(domain.ufl_cell()) not in ("interval", "triangle", "tetrahedron"):
+    if not all(_is_simplex(c) for c in _sub_cells(domain.ufl_cell())):
         raise UFLRefusal("metric: equilateral is the metric of the equilateral simplex: it is wired for interval, "
                          "triangle and tetrahedron cells, not %s" % _cellname(domain.ufl_cell()))
     return ufl.as_matrix(_EQUILATERAL_R[dim])

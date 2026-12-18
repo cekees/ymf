@@ -41,6 +41,10 @@ rediscover why a thing is the way it is. Open gaps are in
   the metric of the unit-edge equilateral simplex (Proteus's `SubgridError.metric_inverse_j`, cekees/proteus#445). A vertex
   permutation then leaves tau alone: dolfinx, one-cell triangle in 6 orders, tau_v spread 3.5e-1 -> 5.7e-16 through `forms()`
   (tetrahedron, 24 orders, 4.2e-1 -> 3.5e-16). Refused off simplices.
+  Firedrake (docker `firedrakeproject/firedrake`, a mixed space's cell is a `CellSequence`: handled) = dolfinx with `equilateral` in 9
+  of 9 series (Pe 1000 SUPG P1 and P2 and Kovasznay equal-order ASGS at 16, 32, 64 cells): identical to 7 digits (Pe 1000 P1 16 cells
+  2.554744e-3 in both; Kovasznay 16 cells v_0 8.527263e-2, p 6.681847e-2), while `reference` differs by 3-19 % (Pe 1000 P1 16 cells
+  2.631e-3 dolfinx, 2.404e-3 Firedrake).
 
 - **2026-12-17: `stabilization.advecting_velocity` and the transposed SUPG/PSPG term in the UFL (C53 close-out, D13a).**
   ASGS reads `advecting_velocity: current | lagged | lagged_divergence_free` (the velocity of the test function's convective
