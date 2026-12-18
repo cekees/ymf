@@ -7,6 +7,45 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-18: N1curl order 0 in the UFL (C53 close-out, d).** `forms()` reads `curl(curl(u)) + u = f` with a tangential
+  Dirichlet condition (strong or weak symmetric Nitsche) in the lowest-order Nedelec space, the four specs of Proteus's
+  `HcurlProblem` (copied into `tests/fixtures/ufl/hcurl_curl_curl_*.ymf`, built in pure UFL by `tests/test_ufl.py`). dolfinx 0.11
+  vs `pro run` (Proteus 74640085), L2 |u-uh| / |curl(u-uh)|:
+
+  | spec, cells | proteus | dolfinx (ymf UFL) |
+  |---|---|---|
+  | 2D strong 4 | 3.1204e-1 / 8.0728e-1 | 3.1161e-1 / 8.0728e-1 |
+  | 2D strong 8 | 1.5651e-1 / 4.0622e-1 | 1.5645e-1 / 4.0623e-1 |
+  | 2D strong 16 | 7.8294e-2 / 2.0342e-1 | 7.8288e-2 / 2.0342e-1 |
+  | 2D strong 32 | 3.9150e-2 / 1.0175e-1 | 3.9149e-2 / 1.0175e-1 |
+  | 2D weak 4 | 3.1228e-1 / 8.0731e-1 | 3.1153e-1 / 8.0730e-1 |
+  | 2D weak 16 | 7.8331e-2 / 2.0354e-1 | 7.8287e-2 / 2.0342e-1 |
+  | 2D weak 32 | 3.9166e-2 / 1.0188e-1 | 3.9149e-2 / 1.0175e-1 |
+  | 3D strong 3 | 6.3051e-1 / 2.3634 | 6.3294e-1 / 2.3887 |
+  | 3D strong 6 | 3.2445e-1 / 1.2110 | 3.2486e-1 / 1.2172 |
+  | 3D strong 12 | 1.6348e-1 / 6.0861e-1 | 1.6355e-1 / 6.1008e-1 |
+  | 3D weak 12 | 1.6352e-1 / 6.0913e-1 | 1.6355e-1 / 6.0993e-1 |
+
+  Rates (u, curl u): proteus 1.00 / 0.99 to 1.00 in 2D, 0.96-0.99 in 3D; dolfinx 0.99-1.00 / 0.99-1.00 and 0.96-0.99 / 0.97-1.00. The
+  2D differences are the weak penalty (Proteus's edge-circulation penalty against the same one as a face integral, at most 0.05 %);
+  the 3D ones are the cube's tetrahedra (dolfinx's split differs from Proteus's), shrinking 1.1 -> 0.24 % in curl u. 1 and 4
+  ranks give the same errors to every printed digit.
+
+- **2026-12-18: the UFL on 4 ranks and on quadrilateral/hexahedral cells (C53 close-out, c).** No code change: Kovasznay
+  `current` (triangles, metric reference and equilateral), Q2/Q1 and Q1/Q1 ASGS on quadrilaterals, and 3D Poisson on
+  tetrahedra and hexahedra (P1/P2, Q1/Q2) give the same errors on 1 and 4 ranks to every printed digit (docs/ufl.md);
+  `tests/test_ufl.py` builds the forms on quadrilateral and hexahedral domains (pure UFL, no dolfinx).
+
+- **2026-12-18: `stabilization.metric: reference | equilateral` (C53 close-out, b).** The element metric of a metric tau: `reference`
+  (unstated; the UFL is unchanged, hashes of F and J of five cases equal before and after) or `equilateral`, `G = K^T R^T R K`,
+  the metric of the unit-edge equilateral simplex (Proteus's `SubgridError.metric_inverse_j`, cekees/proteus#445). A vertex
+  permutation then leaves tau alone: dolfinx, one-cell triangle in 6 orders, tau_v spread 3.5e-1 -> 5.7e-16 through `forms()`
+  (tetrahedron, 24 orders, 4.2e-1 -> 3.5e-16). Refused off simplices.
+  Firedrake (docker `firedrakeproject/firedrake`, a mixed space's cell is a `CellSequence`: handled) = dolfinx with `equilateral` in 9
+  of 9 series (Pe 1000 SUPG P1 and P2 and Kovasznay equal-order ASGS at 16, 32, 64 cells): identical to 7 digits (Pe 1000 P1 16 cells
+  2.554744e-3 in both; Kovasznay 16 cells v_0 8.527263e-2, p 6.681847e-2), while `reference` differs by 3-19 % (Pe 1000 P1 16 cells
+  2.631e-3 dolfinx, 2.404e-3 Firedrake).
+
 - **2026-12-17: `stabilization.advecting_velocity` and the transposed SUPG/PSPG term in the UFL (C53 close-out, D13a).**
   ASGS reads `advecting_velocity: current | lagged | lagged_divergence_free` (the velocity of the test function's convective
   adjoint; checked on load, part of the schema, unstated = `current` in the UFL as in Proteus's kernel). `ymf.symbolic.ufl`
