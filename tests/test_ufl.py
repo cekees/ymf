@@ -661,3 +661,44 @@ def test_forms_build_on_quadrilaterals_and_hexahedra(cellname, spec, disc, dim):
     domain = ufl.Mesh(_element(ufl.Cell(cellname), "CG", 1, (dim,)))
     f = forms(doc, disc, domain=domain)
     assert f.dim == dim and f.J is not None and len(f.F.integrals()) >= 1
+
+
+# ---------------------------------------------------------------------------
+# N1curl order 0: curl(curl(u)) + u = f, the four specs Proteus's HcurlProblem reads (C53 close-out, d)
+# ---------------------------------------------------------------------------
+
+HCURL = HERE / "fixtures" / "ufl"
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+@pytest.mark.parametrize("imposed", ["strong", "weak"])
+def test_n1curl_forms_from_the_hcurl_specs(dim, imposed):
+    f = forms(load(HCURL / ("hcurl_curl_curl_%dd_%s.ymf" % (dim, imposed))), "N1curl_0")
+    assert f.dim == dim and f.element.pullback is ufl.pullback.covariant_piola
+    assert list(f.unknowns) == ["u"] and list(f.exact) == ["u_%d" % i for i in range(dim)]
+    assert f.elements == [{"unknown": "u", "rank": 1, "family": "N1curl", "order": 0}]
+    if imposed == "strong":
+        # the circulations of g on the boundary edges are the driver's data; nothing of the condition is in F
+        assert len(f.dirichlet) == 1 and not f.weak and f.dirichlet[0]["tangential"] is True
+        assert len(f.dirichlet[0]["code"]) == dim and not f.known
+        assert {i.integral_type() for i in f.F.integrals()} == {"cell"}
+    else:
+        assert not f.dirichlet and len(f.weak) == 1 and f.weak[0]["penalty"] == 1000.0
+        assert f.weak[0]["form"] == "symmetric" and f.known["g"] in extract_coefficients(f.F)
+        assert {i.integral_type() for i in f.F.integrals()} == {"cell", "exterior_facet"}
+
+
+def test_n1curl_refuses_what_it_does_not_wire():
+    doc = load(HCURL / "hcurl_curl_curl_2d_strong.ymf")
+    bad = copy.deepcopy(doc)
+    bad["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["order"] = 1
+    with pytest.raises(Exception, match="order|N1curl"):
+        forms(bad, "N1curl_0")
+    other = copy.deepcopy(doc)
+    other["model"]["strong_form"]["equations"] = ["curl(curl(u)) + 2 u = f  in Ω"]
+    with pytest.raises(UFLRefusal, match="curl\\(curl"):
+        forms(other, "N1curl_0")
+    nontan = copy.deepcopy(doc)
+    nontan["model"]["strong_form"]["boundary_conditions"][0]["component"] = "normal"
+    with pytest.raises(UFLRefusal, match="tangential"):
+        forms(nontan, "N1curl_0")

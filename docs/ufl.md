@@ -103,6 +103,22 @@ and hexahedra, P1/P2 and Q1/Q2 (hexahedra: L2 2.3191e-2, 5.7592e-3 for Q1 at 4, 
 rate 3.0), identical on 1 and 4 ranks. `metric: equilateral` is the metric of a simplex and is refused on other cells.
 `tau: metric` with `metric: reference` on a non-simplex cell uses the point-wise `K^T K`, a size measure and not Proteus's.
 
+## H(curl): N1curl order 0
+
+A discretization with `finite_element.fields: {family: N1curl, order: 0}` (lowest-order Nedelec of the first kind; no RT, BDM or
+higher order, refused by name) is read as Proteus's `HcurlProblem` reads it: the one equation `curl(curl(u)) + u = f` on a box,
+one `dirichlet` condition with `component: tangential`, `imposed: strong | weak` (weak: `form: symmetric`, `penalty`), the exact
+solution among `solution_paths.analytical`. `F = (curl u . curl w + u . w - f . w) dx`. A strong condition is data for the driver
+(`dirichlet[0]`, `tangential: True`, `code` one numpy string per component: interpolate it into the N1curl space and fix the
+boundary facets' dofs, the circulations of `g`). A weak one adds the symmetric Nitsche terms
+`curl u . (w x n) + curl w . ((u - g_h) x n) + (penalty/h^(d-2)) (u - g_h) x n . (w x n)` on `ds` (in 2D `u x n = u_0 n_1 - u_1 n_0`
+and `curl u = d_x u_1 - d_y u_0`); `g_h` is `known["g"]`, a Function of the space the driver fills by interpolating `weak[0]["code"]`
+(Proteus's "data `g` in the trace space": with the analytic `g` the face L2 trace error does not vanish with `h` in 3D, curl rate 0.84).
+The penalty is Proteus's `penalty/h` times the product of edge circulations: exactly `penalty * (u x n)(w x n) ds` in 2D, and the
+face analogue in 3D. dolfinx 0.11 against `pro run` (Proteus `HcurlProblem`, `test/hcurl_specs/curl_curl_{2d,3d}_{strong,weak}.ymf`,
+2D mesh `diagonal=left_right`): see `docs/changes.md` for the table; the 2D errors agree to 4-5 digits (curl u to every printed digit),
+the 3D ones to 0.2-1 % (the two codes split the cube into tetrahedra differently), all at rate 1.0, on 1 and 4 ranks identically.
+
 ## A split discretization
 
 `forms(doc, "split_th_galerkin", subproblem="tracer", known={"v": v_h})` emits one sub-problem of a discretization with

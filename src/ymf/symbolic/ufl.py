@@ -20,6 +20,9 @@ test function); a ``neumann`` value is the outward diffusive flux ``(-a grad phi
 ``adr_problem``), and ``robin`` ``alpha u + beta q.n = g`` supplies ``q.n = (g - alpha u)/beta``. Dirichlet values
 are returned as data (``region`` tags or the whole boundary, a UFL value and its numpy code), never as a form.
 
+**H(curl)**: an ``N1curl`` order 0 discretization is the one equation ``curl(curl(u)) + u = f`` with a tangential Dirichlet
+condition (strong or weak; ``_hcurl_forms``, docs/ufl.md).
+
 **Residual stabilization** is read from the spec's ``stabilization`` (the discretization's block, else the block of
 its weak form, else the word of the weak form's ``stabilization_method``; or the ``stabilization=`` argument): ``SUPG``
 for a scalar equation, ``ASGS`` (SUPG/PSPG) for a velocity-pressure system. Taus are the ones Proteus records
@@ -75,14 +78,16 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import re
+
 import sympy
 from sympy.core.function import AppliedUndef
 
 try:
     import ufl
     from ufl.finiteelement import AbstractFiniteElement
-    from ufl.pullback import MixedPullback, identity_pullback
-    from ufl.sobolevspace import H1, L2
+    from ufl.pullback import MixedPullback, covariant_piola, identity_pullback
+    from ufl.sobolevspace import H1, HCurl, L2
 except ImportError as exc:                                   # pragma: no cover - the extra is optional
     raise ImportError("ymf.symbolic.ufl needs fenics-ufl: pip install 'ymf[ufl]'") from exc
 
@@ -176,9 +181,45 @@ class _Mixed(AbstractFiniteElement):
     sub_elements = property(lambda self: self._subs)
 
 
+class _N1curl(AbstractFiniteElement):
+    """The lowest-order Nedelec (first kind) element, as much of one as UFL needs to build and differentiate forms
+    (basix's replaces it where it is installed)."""
+
+    def __init__(self, cell):
+        self._cell = cell
+
+    def __repr__(self):
+        return "N1curl(%s, 1)" % _cellname(self._cell)
+
+    __str__ = __repr__
+
+    def __hash__(self):
+        return hash(repr(self))
+
+    def __eq__(self, other):
+        return isinstance(other, _N1curl) and repr(self) == repr(other)
+
+    sobolev_space = property(lambda self: HCurl)
+    pullback = property(lambda self: covariant_piola)
+    embedded_superdegree = property(lambda self: 1)
+    embedded_subdegree = property(lambda self: 0)
+    cell = property(lambda self: self._cell)
+    reference_value_shape = property(lambda self: (self._cell.topological_dimension,))
+    sub_elements = property(lambda self: [])
+
+
 def _element(cell, family: str, order: int, shape: Tuple[int, ...]):
+    if family == "N1curl":
+        if order != 0:
+            raise UFLRefusal("N1curl of order %d: only the lowest order (0) is wired (no RT, BDM, higher orders)" % order)
+        try:
+            import basix.ufl
+        except ImportError:
+            return _N1curl(cell)
+        return basix.ufl.element("N1curl", _cellname(cell), 1)
     if family not in ("CG", "DG"):
-        raise UFLRefusal("finite element family %s: UFL elements are built here for CG and DG only" % family)
+        raise UFLRefusal("finite element family %s: UFL elements are built here for CG, DG and N1curl (order 0) only"
+                         % family)
     try:
         import basix.ufl
     except ImportError:
@@ -777,6 +818,9 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, subprobl
     """
     if weak_upwind not in ("lax_friedrichs", "godunov"):
         raise UFLRefusal("weak_upwind %r: lax_friedrichs or godunov" % (weak_upwind,))
+    entry = _discretization(doc, discretization)
+    if subproblem is None and _is_hcurl(entry):
+        return _hcurl_forms(doc, entry, known=known, domain=domain, space=space, u=u, u_n=u_n, w=w, t=t, t_n=t_n, dt=dt)
     from ymf.conditions import expand
 
     try:
@@ -947,6 +991,164 @@ def forms(doc: Dict[str, Any], discretization: Optional[str] = None, *, subprobl
     result.up_to_constant = list(P.up_to_constant)
     result.stabilization, result.tau, result.elements = stab, tau, elements
     result.subproblem, result.known, result.reads, result.writes_back = P.subproblem, known_out, P.reads, P.writes_back
+    return result
+
+
+# --------------------------------------------------------------------------------------------------------------
+# H(curl): curl(curl(u)) + u = f with the lowest-order Nedelec element (the one equation Proteus's HcurlProblem reads)
+# --------------------------------------------------------------------------------------------------------------
+
+_HCURL_EQUATION = re.compile(r"^\s*curl\(\s*curl\(\s*(\w+)\s*\)\s*\)\s*\+\s*(\w+)\s*=\s*(\w+)\b")
+_INTERVAL = re.compile(r"\[\s*([^,\]]+?)\s*,\s*([^\]]+?)\s*\]")
+
+
+def _is_hcurl(entry) -> bool:
+    block = ((entry or {}).get("finite_element") or {})
+    slot = block.get("fields") or block.get("velocity") or {}
+    return isinstance(slot, dict) and slot.get("family") == "N1curl"
+
+
+def _hcurl_sympy(text, symbols, what):
+    text = str(text).replace("\u03c0", "pi").replace("^", "**")
+    ns = {sy.name: sy for sy in symbols}
+    ns.update(pi=sympy.pi, sin=sympy.sin, cos=sympy.cos, exp=sympy.exp, sqrt=sympy.sqrt, tan=sympy.tan,
+              sinh=sympy.sinh, cosh=sympy.cosh, tanh=sympy.tanh, log=sympy.log)
+    try:
+        return sympy.sympify(text, locals=ns)
+    except (sympy.SympifyError, SyntaxError, TypeError) as exc:
+        raise UFLRefusal("%s: %r is not a formula in x, y, z (%s)" % (what, text, exc)) from exc
+
+
+def _hcurl_vector(text, symbols, dim, what):
+    text = str(text)
+    if "=" in text and text.split("=", 1)[0].strip().isidentifier():
+        text = text.split("=", 1)[1]
+    value = _hcurl_sympy(text.strip(), symbols, what)
+    if not isinstance(value, (tuple, sympy.Tuple, list)) or len(value) != dim:
+        raise UFLRefusal("%s must be a vector of %d components, written (a, b%s)" % (what, dim, ", c" if dim == 3 else ""))
+    return list(value)
+
+
+def _hcurl_forms(doc, entry, *, known, domain, space, u, u_n, w, t, t_n, dt) -> "UFLForms":
+    """``curl(curl(u)) + u = f`` in H(curl), lowest-order Nedelec, one tangential Dirichlet condition (strong: data
+    for the driver; weak: symmetric Nitsche terms in ``F``): the equation, the box, the condition and the exact solution
+    are read as Proteus's :mod:`proteus.HcurlProblem` reads them, so one spec runs in both."""
+    strong = doc["model"]["strong_form"]
+    equations = [str(e) for e in strong.get("equations") or []]
+    if len(equations) != 1 or not _HCURL_EQUATION.match(equations[0]):
+        raise UFLRefusal("an N1curl discretization is wired for the one equation curl(curl(u)) + u = f; the spec states %r"
+                         % (equations,))
+    uname, mname, fname = _HCURL_EQUATION.match(equations[0]).groups()
+    if uname != mname:
+        raise UFLRefusal("the equation is curl(curl(%s)) + %s = f: the unknown and the mass term must be the same field"
+                         % (uname, mname))
+    sizes = _INTERVAL.findall(str(strong.get("domain", "")))
+    if len(sizes) not in (2, 3):
+        raise UFLRefusal("an N1curl discretization is wired for a box domain [a, b] x [c, d] (x [e, g]); got %r"
+                         % (strong.get("domain"),))
+    dim = len(sizes)
+    sx, sy, sz = sympy.symbols("x y z")
+    symbols = (sx, sy, sz)[:dim]
+    coefficients = strong.get("coefficients") or {}
+    if fname not in coefficients:
+        raise UFLRefusal("the right-hand side %s is not among the coefficients" % fname)
+    f_expr = _hcurl_vector(coefficients[fname], symbols, dim, "the coefficient %s" % fname)
+    conditions = strong.get("boundary_conditions") or []
+    if len(conditions) != 1:
+        raise UFLRefusal("an N1curl discretization is wired for one tangential Dirichlet condition on the boundary; "
+                         "the spec states %d conditions" % len(conditions))
+    bc = conditions[0]
+    if bc.get("type") != "dirichlet" or bc.get("component") != "tangential" or bc.get("variable") != uname:
+        raise UFLRefusal("the condition on %s must be a dirichlet condition with component: tangential" % uname)
+    imposed = bc.get("imposed", "strong")
+    form = bc.get("form", "symmetric")
+    if imposed not in ("strong", "weak") or (imposed == "weak" and form != "symmetric"):
+        raise UFLRefusal("a tangential condition is imposed strong, or weak with form: symmetric (got %s %s)"
+                         % (imposed, form))
+    g_expr = _hcurl_vector(bc["formula"], symbols, dim, "the condition's formula")
+    exact_expr = None
+    for path in ((doc.get("solution_paths") or {}).get("analytical") or []):
+        formula = (path.get("solution") or {}).get("formula")
+        if formula:
+            exact_expr = _hcurl_vector(formula, symbols, dim, "the exact solution")
+            break
+    entry_name = entry.get("name")
+    elements = _unknowns_of_block([(uname, 1)], entry.get("finite_element"), "the discretization")
+
+    if space is not None:
+        domain = space.ufl_domain()
+    if domain is None:
+        cell = ufl.Cell(_CELLS[dim])
+        domain = ufl.Mesh(_element(cell, "CG", 1, (dim,)))
+    cell = domain.ufl_cell()
+    if space is None:
+        element = _element(cell, "N1curl", elements[0]["order"], (dim,))
+        space = ufl.FunctionSpace(domain, element)
+    else:
+        element = space.ufl_element()
+    u = u if u is not None else ufl.Coefficient(space)
+    u_n = u_n if u_n is not None else ufl.Coefficient(space)
+    w = w if w is not None else ufl.TestFunction(space)
+    t = t if t is not None else ufl.Constant(domain)
+    t_n = t_n if t_n is not None else ufl.Constant(domain)
+    dt = dt if dt is not None else ufl.Constant(domain)
+    dx = ufl.Measure("dx", domain=domain)
+    ds = ufl.Measure("ds", domain=domain)
+    x = ufl.SpatialCoordinate(domain)
+    n = ufl.FacetNormal(domain)
+    scope = _Scope(x, t, {})
+    f_ufl = ufl.as_vector([to_ufl(e, scope) for e in f_expr])
+    g_ufl = ufl.as_vector([to_ufl(e, scope) for e in g_expr])
+
+    def cross_n(a):
+        return a[0] * n[1] - a[1] * n[0] if dim == 2 else ufl.cross(a, n)
+
+    def curl(a):
+        return ufl.curl(a) if dim == 3 else a[1].dx(0) - a[0].dx(1)
+
+    def dot(a, b):
+        return a * b if dim == 2 else ufl.inner(a, b)
+
+    F = (dot(curl(u), curl(w)) + ufl.inner(u, w) - ufl.inner(f_ufl, w)) * dx
+    F_galerkin = F
+    code = [to_code(e) for e in g_expr]
+    dirichlet: List[Dict[str, Any]] = []
+    weak: List[Dict[str, Any]] = []
+    known_out: Dict[str, Any] = {}
+    item = {"component": uname, "unknown": uname, "region": bc["region"], "tags": None, "where": None, "tangential": True,
+            "path": [], "value": g_ufl, "code": code}
+    if imposed == "strong":
+        dirichlet.append(item)
+    else:
+        penalty = float(bc.get("penalty", 1000.0))
+        # Proteus: penalty/h times the product of the two edge circulations; the tangential trace is constant on an edge
+        # (a 2D facet), so that is penalty * (u x n)(w x n) ds; on a 3D face the edge sums become penalty/h_f (u x n).(w x n)
+        scale = 1.0 if dim == 2 else 1.0 / ufl.CellDiameter(domain)
+        # the data enters through its edge circulations (Proteus: "data g in the trace space"): a Function of the same
+        # space the driver fills by interpolating ``code`` (known={"g": g_h}), not the analytic g, whose face L2 trace
+        # error would not vanish with h in 3D
+        g_h = (known or {}).get("g")
+        if g_h is None:
+            g_h = ufl.Coefficient(space)
+        known_out["g"] = g_h
+        F = F + dot(curl(u), cross_n(w)) * ds + dot(curl(w), cross_n(u - g_h)) * ds \
+            + penalty * scale * dot(cross_n(u - g_h), cross_n(w)) * ds
+        weak.append(dict(item, form="symmetric", penalty=penalty, sigma=-1.0, value=g_h, interpolate=True))
+    exact = {}
+    if exact_expr is not None:
+        for i, e in enumerate(exact_expr):
+            exact["%s_%d" % (uname, i)] = {"ufl": to_ufl(e, scope), "code": to_code(e)}
+    result = UFLForms()
+    result.dim, result.cell, result.mesh, result.element, result.V = dim, cell, domain, element, space
+    result.u, result.u_n, result.w, result.t, result.t_n, result.dt = u, u_n, w, t, t_n, dt
+    result.F, result.F_galerkin = F, F_galerkin
+    result.J = ufl.derivative(F, u)
+    result.unknowns = {uname: ["%s_%d" % (uname, i) for i in range(dim)]}
+    result.components = {"%s_%d" % (uname, i): u[i] for i in range(dim)}
+    result.dirichlet, result.weak, result.initial, result.exact = dirichlet, weak, {}, exact
+    result.time, result.dt_value, result.up_to_constant = None, None, []
+    result.stabilization, result.tau, result.elements = {"method": "none"}, {}, elements
+    result.subproblem, result.known, result.reads, result.writes_back = None, known_out, {}, None
     return result
 
 

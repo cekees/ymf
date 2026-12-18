@@ -7,6 +7,30 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-18: N1curl order 0 in the UFL (C53 close-out, d).** `forms()` reads `curl(curl(u)) + u = f` with a tangential
+  Dirichlet condition (strong or weak symmetric Nitsche) in the lowest-order Nedelec space, the four specs of Proteus's
+  `HcurlProblem` (copied into `tests/fixtures/ufl/hcurl_curl_curl_*.ymf`, built in pure UFL by `tests/test_ufl.py`). dolfinx 0.11
+  vs `pro run` (Proteus 74640085), L2 |u-uh| / |curl(u-uh)|:
+
+  | spec, cells | proteus | dolfinx (ymf UFL) |
+  |---|---|---|
+  | 2D strong 4 | 3.1204e-1 / 8.0728e-1 | 3.1161e-1 / 8.0728e-1 |
+  | 2D strong 8 | 1.5651e-1 / 4.0622e-1 | 1.5645e-1 / 4.0623e-1 |
+  | 2D strong 16 | 7.8294e-2 / 2.0342e-1 | 7.8288e-2 / 2.0342e-1 |
+  | 2D strong 32 | 3.9150e-2 / 1.0175e-1 | 3.9149e-2 / 1.0175e-1 |
+  | 2D weak 4 | 3.1228e-1 / 8.0731e-1 | 3.1153e-1 / 8.0730e-1 |
+  | 2D weak 16 | 7.8331e-2 / 2.0354e-1 | 7.8287e-2 / 2.0342e-1 |
+  | 2D weak 32 | 3.9166e-2 / 1.0188e-1 | 3.9149e-2 / 1.0175e-1 |
+  | 3D strong 3 | 6.3051e-1 / 2.3634 | 6.3294e-1 / 2.3887 |
+  | 3D strong 6 | 3.2445e-1 / 1.2110 | 3.2486e-1 / 1.2172 |
+  | 3D strong 12 | 1.6348e-1 / 6.0861e-1 | 1.6355e-1 / 6.1008e-1 |
+  | 3D weak 12 | 1.6352e-1 / 6.0913e-1 | 1.6355e-1 / 6.0993e-1 |
+
+  Rates (u, curl u): proteus 1.00 / 0.99 to 1.00 in 2D, 0.96-0.99 in 3D; dolfinx 0.99-1.00 / 0.99-1.00 and 0.96-0.99 / 0.97-1.00. The
+  2D differences are the weak penalty (Proteus's edge-circulation penalty against the same one as a face integral, at most 0.05 %);
+  the 3D ones are the cube's tetrahedra (dolfinx's split differs from Proteus's), shrinking 1.1 -> 0.24 % in curl u. 1 and 4
+  ranks give the same errors to every printed digit.
+
 - **2026-12-18: the UFL on 4 ranks and on quadrilateral/hexahedral cells (C53 close-out, c).** No code change: Kovasznay
   `current` (triangles, metric reference and equilateral), Q2/Q1 and Q1/Q1 ASGS on quadrilaterals, and 3D Poisson on
   tetrahedra and hexahedra (P1/P2, Q1/Q2) give the same errors on 1 and 4 ranks to every printed digit (docs/ufl.md);
