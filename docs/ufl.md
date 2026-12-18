@@ -68,11 +68,10 @@ momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to 
   *conservative* flux `rho v v`, which has this term; without it dolfinx and Proteus differ in the pressure by 11-15 %
   (Kovasznay equal order, 16 to 128 cells) and with it by 0.02 % or less. `advecting_velocity: lagged` and
   `lagged_divergence_free` put `u_n` in the convective test function and drop that term (the lagged velocity is not
-  differentiated). They differ by the divergence term: with the velocity `a = u_n` frozen, the conservative momentum
-  operator is `div(rho a (x) v) = rho (a.grad)v + rho (div a) v`, a reaction `rho div(a)`, whose adjoint in SUPG's
-  convention (`- r' w`) adds `-rho div(a) w_i` to the test function of row i. `lagged` keeps it, so it adds
-  `-tau_v rho div(u_n) R_{m,i} w_i dx`; `lagged_divergence_free` says `div(u_n) = 0` and drops it, so the two forms differ
-  by exactly that term and agree for a divergence-free `u_n` (Kovasznay equal order, 16 to 128 cells: see `docs/changes.md`); the word is read by ASGS only. It is separate from `lagged`, which is tau's velocity;
+  differentiated). They emit the same UFL: ymf's strong residual is conservative, `div(rho a (x) v)`, and for a frozen `a` its adjoint
+  has no `div(a)` term (the reaction half `-rho div(a) w` of the split `rho (a.grad)v + rho (div a) v` cancels the advective
+  half `+rho div(a) w`), so the test function is `rho a.grad w + nu lap w + grad q`. They stay separate words because Proteus
+  tells them apart (RANS2P implements `lagged_divergence_free` and refuses `lagged`); the word is read by ASGS only. It is separate from `lagged`, which is tau's velocity;
 * `shock_capturing` (scalar): `nu_sc grad u . grad w dx`, `nu_sc = factor abs(R) (1/sqrt(gGg + 1e-12))^(2-beta)
   (1/(reference sqrt(G:G + 1e-12)))^(beta-1)` (`element_size`: `factor h abs(R) / (2 abs(grad u))`);
 * `lagged: true` takes the advective velocity of tau from `u_n` (a steady problem's `u_n` is the previous iterate);

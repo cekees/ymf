@@ -274,9 +274,9 @@ ADVECTING_VELOCITY: Dict[str, str] = {
     "current": "the current iterate: the test function is the adjoint of the conservative flux's linearization, "
                "rho (v.grad)w plus the transposed term rho v_i R_j d_j w_i (proteus's kernel)",
     "lagged": "the previous time level's (a steady problem's previous iterate): the convective test function "
-              "rho (v_n.grad)w and the divergence term -rho div(v_n) w that a divergence-free velocity drops",
-    "lagged_divergence_free": "as lagged, with div(v_n) = 0 taken as true (the divergence term is dropped), so the conservative and "
-                              "the convective forms of the momentum equation coincide",
+              "rho (v_n.grad)w; the conservative residual's adjoint for a frozen velocity has no div(v_n) term",
+    "lagged_divergence_free": "as lagged, and the lagged velocity is stated divergence free (the same UFL; proteus's "
+                              "RANS2P implements this one and refuses lagged)",
 }
 
 #: the keys of a ``stabilization`` block beside ``method`` (ymf.stabilization says which method reads which)

@@ -1391,10 +1391,6 @@ def _stabilize(stab, sp, eqs, ranks, names, dim, domain, now, old, comps_u, comp
         grad_w = ufl.grad(wi)
         lap = sum(ufl.grad(grad_w)[j, j] for j in range(dim))
         adjoint = rho_adj * sum(v_adv[j] * grad_w[j] for j in range(dim)) + nu * lap + ufl.grad(q)[i]
-        if advecting == "lagged":
-            # the term a divergence-free lagged velocity drops: div(rho a (x) v) = rho (a.grad)v + rho (div a) v, so the
-            # momentum operator has the reaction rho div(a) and the test function the convention's "- r' w"
-            adjoint = adjoint - rho_adj * sum(ufl.grad(v_adv[j])[j] for j in range(dim)) * wi
         add += tau_v * R_m[i] * adjoint * dx
         if advecting == "current":
             # the transposed term of the conservative flux's adjoint, rho v_i R_j d_j w_i (proteus's Lstar*w)
