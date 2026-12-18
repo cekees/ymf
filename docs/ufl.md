@@ -91,6 +91,18 @@ which does not read `K`, is independent of the numbering too.
 A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, `metric: reference`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
 
+## Parallel and other cells
+
+The forms are written in UFL over the domain a driver gives, so they run unchanged on a partitioned dolfinx mesh and on
+quadrilateral and hexahedral cells (`CellDiameter`, `JacobianInverse` and `FacetArea` are point-wise there). Measured with
+dolfinx 0.11 (`ymf-fenics`, `mpiexec -n 4`): Kovasznay `advecting_velocity: current` on triangles gives the same errors on 1 and 4 ranks
+to every printed digit (16, 128 cells: L2 v_0 8.1168e-2, 1.4392e-3; v_1 1.5091489539e-2, 2.3624695623e-4; p 6.4189532458e-2,
+1.4080342629e-3), with `metric: equilateral` too (v_1 1.8100801304e-2, 3.0308187496e-4); on Q2/Q1 quadrilaterals (v_0 3.2637e-3 at 16
+cells, 3.9741e-4 at 32: rate 3.0) and Q1/Q1 ASGS (9.0691e-2, 2.5730e-2) the same on 1 and 4 ranks; 3D Poisson on tetrahedra
+and hexahedra, P1/P2 and Q1/Q2 (hexahedra: L2 2.3191e-2, 5.7592e-3 for Q1 at 4, 8 cells, rate 2.01; 1.6659e-3, 2.1209e-4 for Q2,
+rate 3.0), identical on 1 and 4 ranks. `metric: equilateral` is the metric of a simplex and is refused on other cells.
+`tau: metric` with `metric: reference` on a non-simplex cell uses the point-wise `K^T K`, a size measure and not Proteus's.
+
 ## A split discretization
 
 `forms(doc, "split_th_galerkin", subproblem="tracer", known={"v": v_h})` emits one sub-problem of a discretization with

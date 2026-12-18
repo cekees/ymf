@@ -7,6 +7,11 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-18: the UFL on 4 ranks and on quadrilateral/hexahedral cells (C53 close-out, c).** No code change: Kovasznay
+  `current` (triangles, metric reference and equilateral), Q2/Q1 and Q1/Q1 ASGS on quadrilaterals, and 3D Poisson on
+  tetrahedra and hexahedra (P1/P2, Q1/Q2) give the same errors on 1 and 4 ranks to every printed digit (docs/ufl.md);
+  `tests/test_ufl.py` builds the forms on quadrilateral and hexahedral domains (pure UFL, no dolfinx).
+
 - **2026-12-18: `stabilization.metric: reference | equilateral` (C53 close-out, b).** The element metric of a metric tau: `reference`
   (unstated; the UFL is unchanged, hashes of F and J of five cases equal before and after) or `equilateral`, `G = K^T R^T R K`,
   the metric of the unit-edge equilateral simplex (Proteus's `SubgridError.metric_inverse_j`, cekees/proteus#445). A vertex

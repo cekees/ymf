@@ -642,3 +642,22 @@ def test_equilateral_metric_does_not_depend_on_the_vertex_order(dim):
     Gq = np.linalg.inv((Pq[1:] - Pq[0]).T)
     Gq = (R @ Gq).T @ (R @ Gq)
     assert np.allclose(Gq * h ** 2, np.eye(dim))
+
+
+# ---------------------------------------------------------------------------
+# quadrilateral and hexahedral cells, and parallel (C53 close-out, c)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cellname, spec, disc, dim", [
+    ("quadrilateral", "kovasznay_flow", "taylor_hood", 2),
+    ("quadrilateral", "kovasznay_flow", "equal_order_p1", 2),
+    ("hexahedron", "poisson_3d", "P2_quadratic", 3),
+])
+def test_forms_build_on_quadrilaterals_and_hexahedra(cellname, spec, disc, dim):
+    """The forms are cell-agnostic (dolfinx runs them on Q1/Q2 cells, the same on 1 and 4 ranks: docs/ufl.md); the
+    pure-UFL element stands in for basix here."""
+    from ymf.symbolic.ufl import _element
+    doc = example(spec) if spec == "kovasznay_flow" else load(Path(__file__).parent / "fixtures" / "ufl" / (spec + ".ymf"))
+    domain = ufl.Mesh(_element(ufl.Cell(cellname), "CG", 1, (dim,)))
+    f = forms(doc, disc, domain=domain)
+    assert f.dim == dim and f.J is not None and len(f.F.integrals()) >= 1
