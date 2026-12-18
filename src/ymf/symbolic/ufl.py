@@ -33,7 +33,8 @@ for a scalar equation, ``ASGS`` (SUPG/PSPG) for a velocity-pressure system. Taus
 * velocity-pressure, ``tau: metric``: ``tau_v = 1/sqrt(Ct A0^2 + a.G a + 1e-12 + Cd nu^2 G:G)`` with ``a = rho v``,
   ``A0 = rho/dt`` (0 steady), ``Ct = 4``, ``Cd = 36``, ``nu`` the smallest diagonal entry of the momentum diffusion
   tensor, ``tau_p = 1/(eps tr(G) tau_v)``; added: ``tau_v R_m . (rho (v.grad) w + nu lap w + grad q) +
-  tau_p R_c div w`` (``tau: element_size``: ``tau_v = 1/(4 nu/h^2 + 2 rho |v|/h + |A0|)``, ``tau_p = 4 nu + 2 rho |v|
+  tau_p R_c div w``, and for ``advecting_velocity: current`` (the default; ``lagged`` and ``lagged_divergence_free`` put ``u_n``
+  in the convective test function and drop it) the transposed term of the conservative flux's adjoint, ``tau_v rho v_i R_j d_j w_i`` (``tau: element_size``: ``tau_v = 1/(4 nu/h^2 + 2 rho |v|/h + |A0|)``, ``tau_p = 4 nu + 2 rho |v|
   h + |A0| h^2``, ``calculateSubgridErrorNavierStokes2D_GLS_tau``);
 * ``lagged: true`` takes the advective velocity of tau from ``u_n`` (a steady problem's ``u_n`` is the previous
   iterate); the residual and the adjoint terms keep ``u``;
@@ -1379,16 +1380,21 @@ def _stabilize(stab, sp, eqs, ranks, names, dim, domain, now, old, comps_u, comp
         absdt = abs(a0)
         tau_v = 1.0 / (4.0 * nu / h ** 2 + 2.0 * rho * nrm / h + absdt)
         tau_p = 4.0 * nu + 2.0 * rho * nrm * h + absdt * h ** 2
-    v_now = [comps_u[c] for c in vcomps]
+    advecting = stab.get("advecting_velocity", "current")
+    v_adv = [comps_u_scope(now if advecting == "current" else old, c) for c in vcomps]
     q = comps_w[pcomp]
     add = 0
+    R_m = [strong(eq, now) for eq in mom]
+    rho_adj = rho_now(mom[0], syms, vcomps[0], now)
     for i, (c, eq) in enumerate(zip(vcomps, mom)):
         wi = comps_w[c]
         grad_w = ufl.grad(wi)
         lap = sum(ufl.grad(grad_w)[j, j] for j in range(dim))
-        adjoint = rho_now(mom[0], syms, vcomps[0], now) * sum(v_now[j] * grad_w[j] for j in range(dim)) \
-            + nu * lap + ufl.grad(q)[i]
-        add += tau_v * strong(eq, now) * adjoint * dx
+        adjoint = rho_adj * sum(v_adv[j] * grad_w[j] for j in range(dim)) + nu * lap + ufl.grad(q)[i]
+        add += tau_v * R_m[i] * adjoint * dx
+        if advecting == "current":
+            # the transposed term of the conservative flux's adjoint, rho v_i R_j d_j w_i (proteus's Lstar*w)
+            add += tau_v * rho_adj * v_adv[i] * sum(R_m[j] * grad_w[j] for j in range(dim)) * dx
     add += tau_p * strong(eqs[idx[pcomp]], now) * sum(ufl.grad(comps_w[c])[i] for i, c in enumerate(vcomps)) * dx
     return add, {"tau_v": tau_v, "tau_p": tau_p}
 

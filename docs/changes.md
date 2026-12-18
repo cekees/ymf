@@ -7,6 +7,16 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-17: `stabilization.advecting_velocity` and the transposed SUPG/PSPG term in the UFL (C53 close-out, D13a).**
+  ASGS reads `advecting_velocity: current | lagged | lagged_divergence_free` (the velocity of the test function's convective
+  adjoint; checked on load, part of the schema, unstated = `current` in the UFL as in Proteus's kernel). `ymf.symbolic.ufl`
+  adds `tau_v rho v_i R_{m,j} d_j w_i` for `current`: the adjoint of the conservative flux, which Proteus's kernel has
+  (C51 round 4). Kovasznay equal order, dolfinx = Proteus to <= 0.02 % at 16 to 128 cells (was 5.5 % in v_0 and 11-15 % in p).
+- **2026-12-18: `lagged` and `lagged_divergence_free` emit the same UFL (cekees's decision on #31; supersedes 438702d).**
+  The strong residual is conservative, `div(rho a (x) v)`; for a frozen `a` its adjoint gives the test function `rho a.grad w +
+  nu lap w + grad q` with no `div(a)` term (the reaction half `-rho div(a) w` of the split cancels the advective half). The
+  words stay separate because Proteus tells them apart (RANS2P implements `lagged_divergence_free`, refuses `lagged`).
+  438702d's term and its Kovasznay `lagged` numbers are void.
 - **2026-12-16: the closure's relaxed equations are recorded (C42 round 10, item e; the last "not done" of round 5).**
   `ymf.dispersion.resolve` adds to each auxiliary an `equation` (`form: transport`, `relaxes_to`, `length`) and the block a
   `relaxation` summary, from what the roles already mean (written with the spec's own names), so `split_problem` and a reader
