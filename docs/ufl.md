@@ -79,12 +79,45 @@ momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to 
 
 `G = K^T K` is the metric of the reference simplex, which is not equilateral, so `tau: metric` depends on the order a solver
 numbers a cell's vertices (the same triangle listed in another order has another `G`): Pe 1000 SUPG P1 at 16 cells is
-2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake, and `tau: element_size`, which does not read `K`, agrees to four
-digits in dolfinx and Firedrake. Compare two solvers with `tau: element_size`, or expect differences of up to 10% in the
-error with the metric tau.
+2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake. **`metric: equilateral`** (SUPG and ASGS; unstated is `reference`,
+the UFL above, unchanged) takes the metric of the unit-edge equilateral simplex, `G = K^T R^T R K` with `K = J^-1` and `R` the
+matrix whose columns are the edge vectors of that simplex (2D `R = [[1, 1/2], [0, sqrt(3)/2]]`; 3D vertices (0,0,0), (1,0,0),
+(1/2, sqrt(3)/2, 0), (1/2, sqrt(3)/6, sqrt(6)/3)), as `proteus.SubgridError.metric_inverse_j` does. A vertex permutation is
+then an orthogonal map of the reference element and `G` does not change (a one-cell triangle in all 6 orders: tau spread 3.5e-1
+with `reference`, 5.7e-16 with `equilateral`; tetrahedron, 24 orders: 4.2e-1 and 3.5e-16), and an equilateral element of edge `h`
+has `G h^2 = I`. It is wired for interval, triangle and tetrahedron cells (refused by name on others). `tau: element_size`,
+which does not read `K`, is independent of the numbering too.
 
-A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, no shock capturing. `J` differentiates
+A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, `metric: reference`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
+
+## Parallel and other cells
+
+The forms are written in UFL over the domain a driver gives, so they run unchanged on a partitioned dolfinx mesh and on
+quadrilateral and hexahedral cells (`CellDiameter`, `JacobianInverse` and `FacetArea` are point-wise there). Measured with
+dolfinx 0.11 (`ymf-fenics`, `mpiexec -n 4`): Kovasznay `advecting_velocity: current` on triangles gives the same errors on 1 and 4 ranks
+to every printed digit (16, 128 cells: L2 v_0 8.1168e-2, 1.4392e-3; v_1 1.5091489539e-2, 2.3624695623e-4; p 6.4189532458e-2,
+1.4080342629e-3), with `metric: equilateral` too (v_1 1.8100801304e-2, 3.0308187496e-4); on Q2/Q1 quadrilaterals (v_0 3.2637e-3 at 16
+cells, 3.9741e-4 at 32: rate 3.0) and Q1/Q1 ASGS (9.0691e-2, 2.5730e-2) the same on 1 and 4 ranks; 3D Poisson on tetrahedra
+and hexahedra, P1/P2 and Q1/Q2 (hexahedra: L2 2.3191e-2, 5.7592e-3 for Q1 at 4, 8 cells, rate 2.01; 1.6659e-3, 2.1209e-4 for Q2,
+rate 3.0), identical on 1 and 4 ranks. `metric: equilateral` is the metric of a simplex and is refused on other cells.
+`tau: metric` with `metric: reference` on a non-simplex cell uses the point-wise `K^T K`, a size measure and not Proteus's.
+
+## H(curl): N1curl order 0
+
+A discretization with `finite_element.fields: {family: N1curl, order: 0}` (lowest-order Nedelec of the first kind; no RT, BDM or
+higher order, refused by name) is read as Proteus's `HcurlProblem` reads it: the one equation `curl(curl(u)) + u = f` on a box,
+one `dirichlet` condition with `component: tangential`, `imposed: strong | weak` (weak: `form: symmetric`, `penalty`), the exact
+solution among `solution_paths.analytical`. `F = (curl u . curl w + u . w - f . w) dx`. A strong condition is data for the driver
+(`dirichlet[0]`, `tangential: True`, `code` one numpy string per component: interpolate it into the N1curl space and fix the
+boundary facets' dofs, the circulations of `g`). A weak one adds the symmetric Nitsche terms
+`curl u . (w x n) + curl w . ((u - g_h) x n) + (penalty/h^(d-2)) (u - g_h) x n . (w x n)` on `ds` (in 2D `u x n = u_0 n_1 - u_1 n_0`
+and `curl u = d_x u_1 - d_y u_0`); `g_h` is `known["g"]`, a Function of the space the driver fills by interpolating `weak[0]["code"]`
+(Proteus's "data `g` in the trace space": with the analytic `g` the face L2 trace error does not vanish with `h` in 3D, curl rate 0.84).
+The penalty is Proteus's `penalty/h` times the product of edge circulations: exactly `penalty * (u x n)(w x n) ds` in 2D, and the
+face analogue in 3D. dolfinx 0.11 against `pro run` (Proteus `HcurlProblem`, `test/hcurl_specs/curl_curl_{2d,3d}_{strong,weak}.ymf`,
+2D mesh `diagonal=left_right`): see `docs/changes.md` for the table; the 2D errors agree to 4-5 digits (curl u to every printed digit),
+the 3D ones to 0.2-1 % (the two codes split the cube into tetrahedra differently), all at rate 1.0, on 1 and 4 ranks identically.
 
 ## A split discretization
 

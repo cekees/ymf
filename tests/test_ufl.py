@@ -567,3 +567,138 @@ def test_the_frozen_velocity_test_function_is_the_adjoint_of_the_conservative_op
     test_side = sum(v[i] * (-rho * a[j] * sympy.diff(w[i], X[j])) for i in range(2) for j in range(2))
     boundary = sum(sympy.diff(rho * a[j] * v[i] * w[i], X[j]) for i in range(2) for j in range(2))
     assert sympy.expand(lhs - test_side - boundary) == 0
+
+
+# ---------------------------------------------------------------------------
+# metric: reference | equilateral (C53 close-out, b)
+# ---------------------------------------------------------------------------
+
+def _normal(f):
+    import re
+    return re.sub(r"i_\{\d+\}", "i", re.sub(r"_\d+\b", "_N", re.sub(r"Mesh #\d+", "Mesh", str(f.F))))
+
+
+@pytest.mark.parametrize("stab", [{"method": "ASGS", "tau": "metric"}], ids=["asgs"])
+def test_metric_reference_is_the_default_and_emits_the_same_ufl(stab):
+    unstated = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=stab)
+    stated = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=dict(stab, metric="reference"))
+    equilateral = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=dict(stab, metric="equilateral"))
+    assert _normal(unstated) == _normal(stated)
+    assert _normal(equilateral) != _normal(stated)
+
+
+def test_metric_equilateral_scalar_supg_changes_tau_too():
+    ref = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "metric": "reference"})
+    eq = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "metric": "equilateral"})
+    assert _normal(ref) != _normal(eq)
+
+
+def test_metric_is_checked_on_load_and_read_by_supg_and_asgs_only():
+    from ymf.stabilization import StabilizationError, resolve
+    assert resolve({"method": "SUPG", "metric": "equilateral"})["metric"] == "equilateral"
+    assert resolve({"method": "ASGS", "metric": "reference"})["metric"] == "reference"
+    with pytest.raises(StabilizationError, match="metric"):
+        resolve({"method": "ASGS", "metric": "right"})
+    with pytest.raises(StabilizationError, match="does not read metric"):
+        resolve({"method": "entropy_viscosity", "metric": "equilateral"})
+
+
+def test_metric_equilateral_is_refused_off_simplices():
+    cell = ufl.Cell("quadrilateral")
+    from ymf.symbolic.ufl import _element
+    domain = ufl.Mesh(_element(cell, "CG", 1, (2,)))
+    with pytest.raises(UFLRefusal, match="equilateral"):
+        forms(example("kovasznay_flow"), "equal_order_p1", domain=domain,
+              stabilization={"method": "ASGS", "tau": "metric", "metric": "equilateral"})
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_equilateral_metric_does_not_depend_on_the_vertex_order(dim):
+    """G = K^T R^T R K with K = J^-1 of the right simplex: a vertex permutation leaves it alone (reference: it moves),
+    and G h^2 = I on an equilateral element of edge h. R is the edge matrix of proteus's SubgridError.EQUILATERAL_R."""
+    import itertools
+    from ymf.symbolic.ufl import _EQUILATERAL_R
+    R = np.array(_EQUILATERAL_R[dim])
+    if dim == 2:
+        assert np.allclose(R, [[1.0, 0.5], [0.0, 3 ** 0.5 / 2]])
+    rng = np.random.default_rng(7)
+    X = np.vstack([np.zeros(dim), rng.uniform(0.2, 1.5, (dim, dim)) + np.eye(dim)])
+
+    def G(order, equilateral):
+        P = X[list(order)]
+        J = (P[1:] - P[0]).T
+        K = np.linalg.inv(J)
+        if equilateral:
+            K = R @ K
+        return K.T @ K
+    perms = list(itertools.permutations(range(dim + 1)))
+    ref = [G(p, False) for p in perms]
+    eq = [G(p, True) for p in perms]
+    assert max(np.abs(g - eq[0]).max() for g in eq) < 1e-12 * np.abs(eq[0]).max()
+    assert max(np.abs(g - ref[0]).max() for g in ref) > 1e-2 * np.abs(ref[0]).max()
+    Q = np.vstack([np.zeros(dim), R.T])          # an equilateral cell of edge 3
+    h = 3.0
+    Pq = h * Q
+    Gq = np.linalg.inv((Pq[1:] - Pq[0]).T)
+    Gq = (R @ Gq).T @ (R @ Gq)
+    assert np.allclose(Gq * h ** 2, np.eye(dim))
+
+
+# ---------------------------------------------------------------------------
+# quadrilateral and hexahedral cells, and parallel (C53 close-out, c)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cellname, spec, disc, dim", [
+    ("quadrilateral", "kovasznay_flow", "taylor_hood", 2),
+    ("quadrilateral", "kovasznay_flow", "equal_order_p1", 2),
+    ("hexahedron", "poisson_3d", "P2_quadratic", 3),
+])
+def test_forms_build_on_quadrilaterals_and_hexahedra(cellname, spec, disc, dim):
+    """The forms are cell-agnostic (dolfinx runs them on Q1/Q2 cells, the same on 1 and 4 ranks: docs/ufl.md); the
+    pure-UFL element stands in for basix here."""
+    from ymf.symbolic.ufl import _element
+    doc = example(spec) if spec == "kovasznay_flow" else load(Path(__file__).parent / "fixtures" / "ufl" / (spec + ".ymf"))
+    domain = ufl.Mesh(_element(ufl.Cell(cellname), "CG", 1, (dim,)))
+    f = forms(doc, disc, domain=domain)
+    assert f.dim == dim and f.J is not None and len(f.F.integrals()) >= 1
+
+
+# ---------------------------------------------------------------------------
+# N1curl order 0: curl(curl(u)) + u = f, the four specs Proteus's HcurlProblem reads (C53 close-out, d)
+# ---------------------------------------------------------------------------
+
+HCURL = HERE / "fixtures" / "ufl"
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+@pytest.mark.parametrize("imposed", ["strong", "weak"])
+def test_n1curl_forms_from_the_hcurl_specs(dim, imposed):
+    f = forms(load(HCURL / ("hcurl_curl_curl_%dd_%s.ymf" % (dim, imposed))), "N1curl_0")
+    assert f.dim == dim and f.element.pullback is ufl.pullback.covariant_piola
+    assert list(f.unknowns) == ["u"] and list(f.exact) == ["u_%d" % i for i in range(dim)]
+    assert f.elements == [{"unknown": "u", "rank": 1, "family": "N1curl", "order": 0}]
+    if imposed == "strong":
+        # the circulations of g on the boundary edges are the driver's data; nothing of the condition is in F
+        assert len(f.dirichlet) == 1 and not f.weak and f.dirichlet[0]["tangential"] is True
+        assert len(f.dirichlet[0]["code"]) == dim and not f.known
+        assert {i.integral_type() for i in f.F.integrals()} == {"cell"}
+    else:
+        assert not f.dirichlet and len(f.weak) == 1 and f.weak[0]["penalty"] == 1000.0
+        assert f.weak[0]["form"] == "symmetric" and f.known["g"] in extract_coefficients(f.F)
+        assert {i.integral_type() for i in f.F.integrals()} == {"cell", "exterior_facet"}
+
+
+def test_n1curl_refuses_what_it_does_not_wire():
+    doc = load(HCURL / "hcurl_curl_curl_2d_strong.ymf")
+    bad = copy.deepcopy(doc)
+    bad["solution_paths"]["discretizations"][0]["finite_element"]["fields"]["order"] = 1
+    with pytest.raises(Exception, match="order|N1curl"):
+        forms(bad, "N1curl_0")
+    other = copy.deepcopy(doc)
+    other["model"]["strong_form"]["equations"] = ["curl(curl(u)) + 2 u = f  in Ω"]
+    with pytest.raises(UFLRefusal, match="curl\\(curl"):
+        forms(other, "N1curl_0")
+    nontan = copy.deepcopy(doc)
+    nontan["model"]["strong_form"]["boundary_conditions"][0]["component"] = "normal"
+    with pytest.raises(UFLRefusal, match="tangential"):
+        forms(nontan, "N1curl_0")
