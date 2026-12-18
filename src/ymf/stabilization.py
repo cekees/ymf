@@ -8,6 +8,7 @@ or as a block::
       method: SUPG
       tau: metric                    # the length scale: the element metric G (proteus useMetrics 1) or the size h (0)
       lagged: false                  # tau's advective velocity from the previous time level (true) or the current iterate (false)
+      advecting_velocity: current    # ASGS only: the velocity in the test function: current | lagged | lagged_divergence_free
       shock_capturing:
         factor: 0.5                  # the shock-capturing viscosity's coefficient (shockCapturingFactor, sc_c)
         beta: 1.5                    # the exponent of the gradient it is scaled by (sc_beta; 1 = classical)
@@ -38,7 +39,9 @@ Which keys a method takes:
   {factor: 0.9}}`` says shock capturing and nothing else. A block that states ``shock_capturing`` and no ``method`` is
   exactly that second one (ymf 0.2 read such a block, proteus's RDLS stated one; 0.3.0 refused it; resolve gives it
   ``method: none``). This is a meaning, not a default: ymf never picks a method for a block that does not name one.
-* ``SUPG``, ``ASGS``: ``tau``, ``lagged``, ``shock_capturing`` (the residual-based viscosity added to the method).
+* ``SUPG``, ``ASGS``: ``tau``, ``lagged``, ``shock_capturing`` (the residual-based viscosity added to the method); ``ASGS`` also
+  ``advecting_velocity`` (``current``, ``lagged``, ``lagged_divergence_free``: the velocity of the test function's convective adjoint;
+  ``current`` adds the transposed term of the conservative flux's adjoint).
 * ``residual_shock_capturing``: the shock-capturing viscosity alone: ``tau``, ``shock_capturing`` (its block says how much;
   unstated, the solver's own coefficient applies).
 * ``entropy_viscosity``, ``graph_viscosity_smoothness``, ``graph_viscosity_entropy_residual``: no keys here. Their
@@ -51,9 +54,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from ymf.vocabulary import BACKGROUND_DIFFUSION_KEYS, SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
+from ymf.vocabulary import ADVECTING_VELOCITY, BACKGROUND_DIFFUSION_KEYS, SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
 
-__all__ = ["StabilizationError", "TAU_FORMS", "TAKES", "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
+__all__ = ["StabilizationError", "TAU_FORMS", "ADVECTING_VELOCITY", "TAKES", "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
            "for_subproblem", "missing", "generator_needs", "weak_check", "of_weak_form"]
 
 
@@ -65,7 +68,7 @@ class StabilizationError(ValueError):
 TAKES: Dict[str, tuple] = {
     "none": ("shock_capturing", "background_diffusion"),
     "SUPG": ("tau", "lagged", "shock_capturing", "background_diffusion"),
-    "ASGS": ("tau", "lagged", "shock_capturing", "background_diffusion"),
+    "ASGS": ("tau", "lagged", "advecting_velocity", "shock_capturing", "background_diffusion"),
     "residual_shock_capturing": ("tau", "shock_capturing", "background_diffusion"),
     "entropy_viscosity": (),
     "graph_viscosity_smoothness": (),
@@ -210,6 +213,12 @@ def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
         out["tau"] = tau
     if "lagged" in block:
         out["lagged"] = _bool(block["lagged"], where + ".lagged")
+    if "advecting_velocity" in block:
+        word = str(block["advecting_velocity"])
+        if word not in ADVECTING_VELOCITY:
+            raise StabilizationError("%s.advecting_velocity: %s is not one of %s"
+                                     % (where, word, ", ".join(ADVECTING_VELOCITY)))
+        out["advecting_velocity"] = word
     if "shock_capturing" in block:
         out["shock_capturing"] = _shock_capturing(block["shock_capturing"], where + ".shock_capturing")
     if "background_diffusion" in block:

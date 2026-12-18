@@ -40,7 +40,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-__all__ = ["FAMILIES", "ROLES", "TIME_INTEGRATION", "STABILIZATION", "TAU_FORMS", "STABILIZATION_KEYS",
+__all__ = ["FAMILIES", "ROLES", "TIME_INTEGRATION", "STABILIZATION", "TAU_FORMS", "ADVECTING_VELOCITY", "STABILIZATION_KEYS",
            "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "LAG_WHEN", "SCHEMES",
            "STEP_CONTROL", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
            "INERTIA_FORMS", "LINEAR_SOLVERS", "COEFFICIENT_ROLES", "ALIASES",
@@ -269,10 +269,21 @@ TAU_FORMS: Dict[str, str] = {
     "element_size": "the element size h: tau = 1/sqrt(4 dm_t² + (2|a|/h)² + ...); proteus useMetrics = 0",
 }
 
+#: the velocity that advects in a velocity-pressure method's test function (a stabilization's ``advecting_velocity``)
+ADVECTING_VELOCITY: Dict[str, str] = {
+    "current": "the current iterate: the test function is the adjoint of the conservative flux's linearization, "
+               "rho (v.grad)w plus the transposed term rho v_i R_j d_j w_i (proteus's kernel)",
+    "lagged": "the previous time level's (a steady problem's previous iterate): the convective test function "
+              "rho (v_n.grad)w; the conservative residual's adjoint for a frozen velocity has no div(v_n) term",
+    "lagged_divergence_free": "as lagged, and the lagged velocity is stated divergence free (the same UFL; proteus's "
+                              "RANS2P implements this one and refuses lagged)",
+}
+
 #: the keys of a ``stabilization`` block beside ``method`` (ymf.stabilization says which method reads which)
 STABILIZATION_KEYS: Dict[str, str] = {
     "tau": "the length scale, a TAU_FORMS word",
     "lagged": "tau's advective velocity is the previous time level's (true) or the current iterate's (false)",
+    "advecting_velocity": "the velocity in a velocity-pressure method's test function, an ADVECTING_VELOCITY word",
     "shock_capturing": "the residual-based shock-capturing viscosity: a block of SHOCK_CAPTURING_KEYS, or none",
     "background_diffusion": "a diffusion added away from a field's zero set: a block of BACKGROUND_DIFFUSION_KEYS "
                             "(proteus RDLS backgroundDiffusionFactor)",
@@ -441,7 +452,7 @@ _KINDS: Dict[str, Dict[str, Any]] = {
     "step_control": STEP_CONTROL, "regularization": REGULARIZATIONS,
     "binding_meaning": BINDING_MEANINGS, "writes_back": WRITES_BACK,
     "linear_solver": LINEAR_SOLVERS, "coefficient_role": COEFFICIENT_ROLES,
-    "lag_when": LAG_WHEN, "tau_form": TAU_FORMS, "stabilization_key": STABILIZATION_KEYS,
+    "lag_when": LAG_WHEN, "tau_form": TAU_FORMS, "advecting_velocity": ADVECTING_VELOCITY, "stabilization_key": STABILIZATION_KEYS,
     "shock_capturing_key": SHOCK_CAPTURING_KEYS, "background_diffusion_key": BACKGROUND_DIFFUSION_KEYS,
     "scheme_option": {o: m for s in SCHEMES.values() for o, m in s["options"].items()},
 }

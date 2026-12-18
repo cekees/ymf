@@ -995,7 +995,8 @@ checked on load, so that a second solver reads the same ones:
 | `linear_solver` | `direct`, `iterative`; `superlu`, `mumps`, `umfpack`, `petsc` |
 | coefficient `role` | `density`, `dynamic_viscosity`, `kinematic_viscosity`, `gravity`, `phase_indicator`, `surface_tension`, `bed_elevation`, `manning_coefficient`, `porosity`, `linear_drag`, `quadratic_drag`, `bed_friction`, `canopy_drag`, `diffusivity`, `dispersive_pressure`, `dispersive_bed_force` |
 | `stabilization.tau` | `metric`, `element_size` |
-| stabilization and shock-capturing keys | `tau`, `lagged`, `shock_capturing`; `factor`, `beta`, `reference`, `lagged` (older: `lag`, `sc_beta`, `sc_uref`) |
+| stabilization and shock-capturing keys | `tau`, `lagged`, `advecting_velocity`, `shock_capturing`; `factor`, `beta`, `reference`, `lagged` (older: `lag`, `sc_beta`, `sc_uref`) |
+| `stabilization.advecting_velocity` (ASGS) | `current`, `lagged`, `lagged_divergence_free` |
 | `lagged_coefficients` values | `previous_step`, `previous_iterate` |
 | `imposed` (boundary kind) | `strong`, `weak`, `none`; a weak one's `form`: `symmetric`, `nonsymmetric`, `incomplete` |
 | `dispersion.closure`, auxiliary `role` | `hyperbolic_relaxation`; `relaxed_depth`, `relaxed_divergence`, `relaxed_bed_flux` |
@@ -1049,6 +1050,7 @@ stabilization:
   method: SUPG                    # or a bare word: stabilization: SUPG
   tau: metric                     # metric (G, proteus useMetrics 1) | element_size (h, useMetrics 0)
   lagged: false                   # tau's advective velocity from the previous time level (true) or the current iterate (false)
+  advecting_velocity: current     # ASGS: the velocity in the test function: current | lagged | lagged_divergence_free
   shock_capturing: {factor: 0.5, beta: 1.5, reference: 1.0, lagged: true}    # or: none
 ```
 

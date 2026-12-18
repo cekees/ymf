@@ -508,3 +508,62 @@ def test_weak_conditions_that_have_no_form_here_are_refused():
     inflow["model"]["strong_form"]["boundary_conditions"][0]["only"] = "inflow"
     with pytest.raises(SymbolicError, match="only on inflow"):
         forms(inflow, "P1_linear")
+
+
+# ---------------------------------------------------------------------------
+# advecting_velocity (D13a): the transposed term of the conservative flux's adjoint
+# ---------------------------------------------------------------------------
+
+def _asgs_form(word):
+    block = {"method": "ASGS", "tau": "metric"}
+    if word is not None:
+        block["advecting_velocity"] = word
+    return forms(example("kovasznay_flow"), "equal_order_p1", stabilization=block)
+
+
+def test_advecting_velocity_current_adds_the_transposed_term_and_is_the_default():
+    default, current = _asgs_form(None), _asgs_form("current")
+    lagged, lagged_df = _asgs_form("lagged"), _asgs_form("lagged_divergence_free")
+    import re
+
+    def text(f):
+        return re.sub(r"i_\{\d+\}", "i", re.sub(r"_\d+\b", "_N", re.sub(r"Mesh #\d+", "Mesh", str(f.F))))
+    assert text(default) == text(current)
+    assert text(current) != text(lagged)
+    assert lagged.u_n in extract_coefficients(lagged.F)
+
+
+def test_advecting_velocity_is_checked_on_load():
+    from ymf.stabilization import StabilizationError, resolve
+    assert resolve({"method": "ASGS", "advecting_velocity": "lagged"})["advecting_velocity"] == "lagged"
+    with pytest.raises(StabilizationError, match="advecting_velocity"):
+        resolve({"method": "ASGS", "advecting_velocity": "frozen"})
+    with pytest.raises(StabilizationError, match="does not read advecting_velocity"):
+        resolve({"method": "SUPG", "advecting_velocity": "current"})
+
+
+def test_lagged_and_lagged_divergence_free_emit_the_same_ufl():
+    """The strong residual is conservative, div(rho a (x) v): for a frozen a its adjoint has no div(a) term (the reaction
+    half -rho div(a) w of the split cancels the advective half +rho div(a) w), so the two words differ only in what
+    Proteus implements."""
+    import re
+
+    def text(f):
+        return re.sub(r"i_\{\d+\}", "i", re.sub(r"_\d+\b", "_N", re.sub(r"Mesh #\d+", "Mesh", str(f.F))))
+    assert text(_asgs_form("lagged")) == text(_asgs_form("lagged_divergence_free"))
+
+
+def test_the_frozen_velocity_test_function_is_the_adjoint_of_the_conservative_operator():
+    """int w_i d_j(rho a_j v_i) = int v_i (-rho a_j d_j w_i) up to a boundary term d_j(rho a_j v_i w_i): symbolically, for
+    arbitrary a, v, w, rho, so the SUPG test function of a frozen a is rho a.grad w with no div(a) term."""
+    import sympy
+    x, y = sympy.symbols("x y")
+    X = (x, y)
+    rho = sympy.Function("rho")(x, y)
+    a = [sympy.Function("a%d" % j)(x, y) for j in range(2)]
+    v = [sympy.Function("v%d" % i)(x, y) for i in range(2)]
+    w = [sympy.Function("w%d" % i)(x, y) for i in range(2)]
+    lhs = sum(w[i] * sympy.diff(rho * a[j] * v[i], X[j]) for i in range(2) for j in range(2))
+    test_side = sum(v[i] * (-rho * a[j] * sympy.diff(w[i], X[j])) for i in range(2) for j in range(2))
+    boundary = sum(sympy.diff(rho * a[j] * v[i] * w[i], X[j]) for i in range(2) for j in range(2))
+    assert sympy.expand(lhs - test_side - boundary) == 0

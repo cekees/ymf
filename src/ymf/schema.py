@@ -104,6 +104,7 @@ StabilizationDef = Str() | Map(
         Optional("tau"): Str(),
         Optional("lagged"): Bool(),
         Optional("lag"): Bool(),
+        Optional("advecting_velocity"): Str(),
         Optional("shock_capturing"): ShockCapturingDef,
         Optional("background_diffusion"): BackgroundDiffusionDef,
     }
@@ -120,6 +121,7 @@ WeakStabilizationDef = Map(
         "method": Str(),
         Optional("tau"): Str(),
         Optional("lagged"): Bool(),
+        Optional("advecting_velocity"): Str(),
         Optional("shock_capturing"): ShockCapturingDef,
         Optional("background_diffusion"): BackgroundDiffusionDef,
         Optional("tau_formulas"): MapPattern(Str(), Str()),
