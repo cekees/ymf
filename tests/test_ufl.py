@@ -567,3 +567,78 @@ def test_the_frozen_velocity_test_function_is_the_adjoint_of_the_conservative_op
     test_side = sum(v[i] * (-rho * a[j] * sympy.diff(w[i], X[j])) for i in range(2) for j in range(2))
     boundary = sum(sympy.diff(rho * a[j] * v[i] * w[i], X[j]) for i in range(2) for j in range(2))
     assert sympy.expand(lhs - test_side - boundary) == 0
+
+
+# ---------------------------------------------------------------------------
+# metric: reference | equilateral (C53 close-out, b)
+# ---------------------------------------------------------------------------
+
+def _normal(f):
+    import re
+    return re.sub(r"i_\{\d+\}", "i", re.sub(r"_\d+\b", "_N", re.sub(r"Mesh #\d+", "Mesh", str(f.F))))
+
+
+@pytest.mark.parametrize("stab", [{"method": "ASGS", "tau": "metric"}], ids=["asgs"])
+def test_metric_reference_is_the_default_and_emits_the_same_ufl(stab):
+    unstated = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=stab)
+    stated = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=dict(stab, metric="reference"))
+    equilateral = forms(example("kovasznay_flow"), "equal_order_p1", stabilization=dict(stab, metric="equilateral"))
+    assert _normal(unstated) == _normal(stated)
+    assert _normal(equilateral) != _normal(stated)
+
+
+def test_metric_equilateral_scalar_supg_changes_tau_too():
+    ref = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "metric": "reference"})
+    eq = forms(load(PE1000), "P1_supg", stabilization={"method": "SUPG", "tau": "metric", "metric": "equilateral"})
+    assert _normal(ref) != _normal(eq)
+
+
+def test_metric_is_checked_on_load_and_read_by_supg_and_asgs_only():
+    from ymf.stabilization import StabilizationError, resolve
+    assert resolve({"method": "SUPG", "metric": "equilateral"})["metric"] == "equilateral"
+    assert resolve({"method": "ASGS", "metric": "reference"})["metric"] == "reference"
+    with pytest.raises(StabilizationError, match="metric"):
+        resolve({"method": "ASGS", "metric": "right"})
+    with pytest.raises(StabilizationError, match="does not read metric"):
+        resolve({"method": "entropy_viscosity", "metric": "equilateral"})
+
+
+def test_metric_equilateral_is_refused_off_simplices():
+    cell = ufl.Cell("quadrilateral")
+    from ymf.symbolic.ufl import _element
+    domain = ufl.Mesh(_element(cell, "CG", 1, (2,)))
+    with pytest.raises(UFLRefusal, match="equilateral"):
+        forms(example("kovasznay_flow"), "equal_order_p1", domain=domain,
+              stabilization={"method": "ASGS", "tau": "metric", "metric": "equilateral"})
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_equilateral_metric_does_not_depend_on_the_vertex_order(dim):
+    """G = K^T R^T R K with K = J^-1 of the right simplex: a vertex permutation leaves it alone (reference: it moves),
+    and G h^2 = I on an equilateral element of edge h. R is the edge matrix of proteus's SubgridError.EQUILATERAL_R."""
+    import itertools
+    from ymf.symbolic.ufl import _EQUILATERAL_R
+    R = np.array(_EQUILATERAL_R[dim])
+    if dim == 2:
+        assert np.allclose(R, [[1.0, 0.5], [0.0, 3 ** 0.5 / 2]])
+    rng = np.random.default_rng(7)
+    X = np.vstack([np.zeros(dim), rng.uniform(0.2, 1.5, (dim, dim)) + np.eye(dim)])
+
+    def G(order, equilateral):
+        P = X[list(order)]
+        J = (P[1:] - P[0]).T
+        K = np.linalg.inv(J)
+        if equilateral:
+            K = R @ K
+        return K.T @ K
+    perms = list(itertools.permutations(range(dim + 1)))
+    ref = [G(p, False) for p in perms]
+    eq = [G(p, True) for p in perms]
+    assert max(np.abs(g - eq[0]).max() for g in eq) < 1e-12 * np.abs(eq[0]).max()
+    assert max(np.abs(g - ref[0]).max() for g in ref) > 1e-2 * np.abs(ref[0]).max()
+    Q = np.vstack([np.zeros(dim), R.T])          # an equilateral cell of edge 3
+    h = 3.0
+    Pq = h * Q
+    Gq = np.linalg.inv((Pq[1:] - Pq[0]).T)
+    Gq = (R @ Gq).T @ (R @ Gq)
+    assert np.allclose(Gq * h ** 2, np.eye(dim))

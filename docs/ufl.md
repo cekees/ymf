@@ -79,11 +79,16 @@ momentum diffusion tensor (velocity), `A0 = m_t' = rho/dt` (0 steady). Added to 
 
 `G = K^T K` is the metric of the reference simplex, which is not equilateral, so `tau: metric` depends on the order a solver
 numbers a cell's vertices (the same triangle listed in another order has another `G`): Pe 1000 SUPG P1 at 16 cells is
-2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake, and `tau: element_size`, which does not read `K`, agrees to four
-digits in dolfinx and Firedrake. Compare two solvers with `tau: element_size`, or expect differences of up to 10% in the
-error with the metric tau.
+2.631e-3 in dolfinx and Proteus and 2.404e-3 in Firedrake. **`metric: equilateral`** (SUPG and ASGS; unstated is `reference`,
+the UFL above, unchanged) takes the metric of the unit-edge equilateral simplex, `G = K^T R^T R K` with `K = J^-1` and `R` the
+matrix whose columns are the edge vectors of that simplex (2D `R = [[1, 1/2], [0, sqrt(3)/2]]`; 3D vertices (0,0,0), (1,0,0),
+(1/2, sqrt(3)/2, 0), (1/2, sqrt(3)/6, sqrt(6)/3)), as `proteus.SubgridError.metric_inverse_j` does. A vertex permutation is
+then an orthogonal map of the reference element and `G` does not change (a one-cell triangle in all 6 orders: tau spread 3.5e-1
+with `reference`, 5.7e-16 with `equilateral`; tetrahedron, 24 orders: 4.2e-1 and 3.5e-16), and an equilateral element of edge `h`
+has `G h^2 = I`. It is wired for interval, triangle and tetrahedron cells (refused by name on others). `tau: element_size`,
+which does not read `K`, is independent of the numbering too.
 
-A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, no shock capturing. `J` differentiates
+A key the spec leaves out takes Proteus's own value: `tau: metric`, `lagged: false`, `advecting_velocity: current`, `metric: reference`, no shock capturing. `J` differentiates
 tau too (the exact Newton Jacobian); Proteus's Jacobian drops `dtau`, which changes the iterations and not the solution.
 
 ## A split discretization

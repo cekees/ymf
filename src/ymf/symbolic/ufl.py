@@ -23,7 +23,7 @@ are returned as data (``region`` tags or the whole boundary, a UFL value and its
 **Residual stabilization** is read from the spec's ``stabilization`` (the discretization's block, else the block of
 its weak form, else the word of the weak form's ``stabilization_method``; or the ``stabilization=`` argument): ``SUPG``
 for a scalar equation, ``ASGS`` (SUPG/PSPG) for a velocity-pressure system. Taus are the ones Proteus records
-(``proteus.ADRProblem.stabilization_record``, ``proteus.DispatchWeak``; ``G = K^T K`` with ``K = JacobianInverse``,
+(``proteus.ADRProblem.stabilization_record``, ``proteus.DispatchWeak``; ``G = K^T K`` with ``K = JacobianInverse`` (``metric: equilateral``: ``K`` replaced by ``R K``, ``R`` the edge matrix of the unit-edge equilateral simplex),
 ``h = CellDiameter``, ``v`` the advective velocity ``f' - a' grad phi``):
 
 * scalar, ``tau: metric``: ``1/sqrt(v.G v + CI nu^2 G:G + 4 r'^2 + 4 m_t'^2 + 1e-8)``, ``CI = 36^2``, ``nu`` the
@@ -1264,6 +1264,20 @@ def _measure(ds, selector, region):
 # --------------------------------------------------------------------------------------------------------------
 
 
+#: ``R`` of the unit-edge equilateral simplex: its columns are ``v_i - v_0`` for the vertices (0,0,0), (1,0,0),
+#: (1/2, sqrt(3)/2, 0), (1/2, sqrt(3)/6, sqrt(6)/3) (the first ``d + 1``); proteus ``SubgridError.EQUILATERAL_R``
+_EQUILATERAL_R = {1: ((1.0,),),
+                  2: ((1.0, 0.5), (0.0, 3.0 ** 0.5 / 2.0)),
+                  3: ((1.0, 0.5, 0.5), (0.0, 3.0 ** 0.5 / 2.0, 3.0 ** 0.5 / 6.0), (0.0, 0.0, 6.0 ** 0.5 / 3.0))}
+
+
+def _equilateral_R(domain, dim):
+    if _cellname(domain.ufl_cell()) not in ("interval", "triangle", "tetrahedron"):
+        raise UFLRefusal("metric: equilateral is the metric of the equilateral simplex: it is wired for interval, "
+                         "triangle and tetrahedron cells, not %s" % _cellname(domain.ufl_cell()))
+    return ufl.as_matrix(_EQUILATERAL_R[dim])
+
+
 def _stabilize(stab, sp, eqs, ranks, names, dim, domain, now, old, comps_u, comps_w, flux, transient, dt, dx):
     scalar_comps = [c for n_, r in ranks.items() if r == 0 for c in [n_]]
     vector = [n_ for n_, r in ranks.items() if r == 1]
@@ -1271,6 +1285,8 @@ def _stabilize(stab, sp, eqs, ranks, names, dim, domain, now, old, comps_u, comp
     lagged = bool(stab.get("lagged", False))
     sc = stab.get("shock_capturing")
     K = ufl.JacobianInverse(domain)
+    if stab.get("metric", "reference") == "equilateral":
+        K = _equilateral_R(domain, dim) * K            # J_eq^-1 = R J^-1 (proteus SubgridError.metric_inverse_j)
     G = K.T * K
     GdG = ufl.inner(G, G)
     h = ufl.CellDiameter(domain)

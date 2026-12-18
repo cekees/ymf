@@ -7,6 +7,12 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-18: `stabilization.metric: reference | equilateral` (C53 close-out, b).** The element metric of a metric tau: `reference`
+  (unstated; the UFL is unchanged, hashes of F and J of five cases equal before and after) or `equilateral`, `G = K^T R^T R K`,
+  the metric of the unit-edge equilateral simplex (Proteus's `SubgridError.metric_inverse_j`, cekees/proteus#445). A vertex
+  permutation then leaves tau alone: dolfinx, one-cell triangle in 6 orders, tau_v spread 3.5e-1 -> 5.7e-16 through `forms()`
+  (tetrahedron, 24 orders, 4.2e-1 -> 3.5e-16). Refused off simplices.
+
 - **2026-12-17: `stabilization.advecting_velocity` and the transposed SUPG/PSPG term in the UFL (C53 close-out, D13a).**
   ASGS reads `advecting_velocity: current | lagged | lagged_divergence_free` (the velocity of the test function's convective
   adjoint; checked on load, part of the schema, unstated = `current` in the UFL as in Proteus's kernel). `ymf.symbolic.ufl`

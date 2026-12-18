@@ -7,6 +7,7 @@ or as a block::
     stabilization:
       method: SUPG
       tau: metric                    # the length scale: the element metric G (proteus useMetrics 1) or the size h (0)
+      metric: reference              # the element metric of tau: reference (proteus's) or equilateral (vertex-order independent)
       lagged: false                  # tau's advective velocity from the previous time level (true) or the current iterate (false)
       advecting_velocity: current    # ASGS only: the velocity in the test function: current | lagged | lagged_divergence_free
       shock_capturing:
@@ -54,9 +55,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from ymf.vocabulary import ADVECTING_VELOCITY, BACKGROUND_DIFFUSION_KEYS, SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
+from ymf.vocabulary import ADVECTING_VELOCITY, METRICS, BACKGROUND_DIFFUSION_KEYS, SHOCK_CAPTURING_KEYS, TAU_FORMS, VocabularyError, canonical
 
-__all__ = ["StabilizationError", "TAU_FORMS", "ADVECTING_VELOCITY", "TAKES", "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
+__all__ = ["StabilizationError", "TAU_FORMS", "ADVECTING_VELOCITY", "METRICS", "TAKES", "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "WEAK_FORM_KEYS", "resolve", "check",
            "for_subproblem", "missing", "generator_needs", "weak_check", "of_weak_form"]
 
 
@@ -67,8 +68,8 @@ class StabilizationError(ValueError):
 #: method -> the keys of the block it reads (beside ``method``)
 TAKES: Dict[str, tuple] = {
     "none": ("shock_capturing", "background_diffusion"),
-    "SUPG": ("tau", "lagged", "shock_capturing", "background_diffusion"),
-    "ASGS": ("tau", "lagged", "advecting_velocity", "shock_capturing", "background_diffusion"),
+    "SUPG": ("tau", "metric", "lagged", "shock_capturing", "background_diffusion"),
+    "ASGS": ("tau", "metric", "lagged", "advecting_velocity", "shock_capturing", "background_diffusion"),
     "residual_shock_capturing": ("tau", "shock_capturing", "background_diffusion"),
     "entropy_viscosity": (),
     "graph_viscosity_smoothness": (),
@@ -213,6 +214,11 @@ def resolve(block: Any, where: str = "stabilization") -> Dict[str, Any]:
         out["tau"] = tau
     if "lagged" in block:
         out["lagged"] = _bool(block["lagged"], where + ".lagged")
+    if "metric" in block:
+        word = str(block["metric"])
+        if word not in METRICS:
+            raise StabilizationError("%s.metric: %s is not one of %s" % (where, word, ", ".join(METRICS)))
+        out["metric"] = word
     if "advecting_velocity" in block:
         word = str(block["advecting_velocity"])
         if word not in ADVECTING_VELOCITY:
