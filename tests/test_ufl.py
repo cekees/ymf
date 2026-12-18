@@ -529,7 +529,7 @@ def test_advecting_velocity_current_adds_the_transposed_term_and_is_the_default(
     def text(f):
         return re.sub(r"i_\{\d+\}", "i", re.sub(r"_\d+\b", "_N", re.sub(r"Mesh #\d+", "Mesh", str(f.F))))
     assert text(default) == text(current)
-    assert text(lagged) == text(lagged_df)
+    assert text(lagged) != text(lagged_df)      # lagged keeps the divergence term
     assert text(current) != text(lagged)
     assert lagged.u_n in extract_coefficients(lagged.F)
 
@@ -541,3 +541,57 @@ def test_advecting_velocity_is_checked_on_load():
         resolve({"method": "ASGS", "advecting_velocity": "frozen"})
     with pytest.raises(StabilizationError, match="does not read advecting_velocity"):
         resolve({"method": "SUPG", "advecting_velocity": "current"})
+
+
+def test_lagged_differs_from_lagged_divergence_free_by_the_divergence_term():
+    """lagged adds -tau_v rho div(u_n) R_m,i w_i dx to lagged_divergence_free (numerically, where dolfinx is installed)."""
+    dolfinx = pytest.importorskip("dolfinx")
+    import numpy as np
+    from mpi4py import MPI
+    from dolfinx import fem, mesh as dmesh
+    from dolfinx.fem import petsc as fpetsc
+    doc = example("kovasznay_flow")
+    msh = dmesh.create_unit_square(MPI.COMM_WORLD, 6, 6)
+
+    def build(word, un_expr):
+        stab = {"method": "ASGS", "tau": "metric", "advecting_velocity": word}
+        f0 = forms(doc, "equal_order_p1", domain=msh.ufl_domain(), stabilization=stab)
+        V = fem.functionspace(msh, f0.element)
+        u, un = fem.Function(V), fem.Function(V)
+        def put(fn, vel, pres):
+            for k, g in ((0, vel), (1, pres)):
+                Vs, dofs = V.sub(k).collapse()
+                h = fem.Function(Vs)
+                h.interpolate(g)
+                fn.x.array[dofs] = h.x.array
+        put(u, lambda x: np.array([np.sin(3 * x[0]) * x[1], x[0] ** 2 + x[1]]), lambda x: 0.3 * x[0] * x[1])
+        put(un, un_expr, lambda x: 0 * x[0])
+        f = forms(doc, "equal_order_p1", domain=msh.ufl_domain(), space=V.ufl_function_space(), u=u, u_n=un,
+                  w=ufl.TestFunction(V), t=fem.Constant(msh, 0.0), t_n=fem.Constant(msh, 0.0),
+                  dt=fem.Constant(msh, 1.0), stabilization=stab)
+        return f, u, un, V
+
+    def diff_norm(un_expr):
+        fl, u, un, V = build("lagged", un_expr)
+        fd, _, _, _ = build("lagged_divergence_free", un_expr)
+        a = fpetsc.assemble_vector(fem.form(fl.F)).array - fpetsc.assemble_vector(fem.form(fd.F)).array
+        return np.linalg.norm(a), np.linalg.norm(fpetsc.assemble_vector(fem.form(fd.F)).array)
+
+    # not divergence free: the forms differ by exactly -tau_v rho div(u_n) R_m,i w_i dx (Kovasznay: rho 1, mu 0.025,
+    # steady, conservative momentum rho div(v (x) v) - mu lap v + grad p)
+    un_expr = lambda x: np.array([x[0] ** 2, x[1] ** 2])
+    d, ref = diff_norm(un_expr)
+    assert d > 1e-6 * ref
+    fl, u, un, V = build("lagged", un_expr)
+    fd, _, _, _ = build("lagged_divergence_free", un_expr)
+    v = ufl.as_vector([fl.components["v_0"], fl.components["v_1"]])
+    p = fl.components["p"]
+    R = ufl.grad(v) * v + v * ufl.div(v) - 0.025 * ufl.div(ufl.grad(v)) + ufl.grad(p)
+    term = -fl.tau["tau_v"] * ufl.div(ufl.as_vector([fl.u_n[0], fl.u_n[1]])) \
+        * ufl.inner(R, ufl.as_vector([fl.w[0], fl.w[1]])) * ufl.dx
+    got = fpetsc.assemble_vector(fem.form(fl.F)).array - fpetsc.assemble_vector(fem.form(fd.F)).array
+    want = fpetsc.assemble_vector(fem.form(term)).array
+    assert np.linalg.norm(got - want) < 1e-10 * np.linalg.norm(want)
+    # divergence free (a constant field, exactly so in P1): the difference is round-off
+    d0, ref0 = diff_norm(lambda x: np.array([1.0 + 0 * x[0], 0.5 + 0 * x[0]]))
+    assert d0 < 1e-12 * ref0

@@ -12,6 +12,12 @@ rediscover why a thing is the way it is. Open gaps are in
   adjoint; checked on load, part of the schema, unstated = `current` in the UFL as in Proteus's kernel). `ymf.symbolic.ufl`
   adds `tau_v rho v_i R_{m,j} d_j w_i` for `current`: the adjoint of the conservative flux, which Proteus's kernel has
   (C51 round 4). Kovasznay equal order, dolfinx = Proteus to <= 0.02 % at 16 to 128 cells (was 5.5 % in v_0 and 11-15 % in p).
+- **2026-12-18: `advecting_velocity: lagged` keeps the divergence term (cekees's decision on #31).** With the velocity `a = u_n`
+  frozen, `div(rho a (x) v) = rho (a.grad)v + rho (div a) v`: the reaction `rho div(a)` adds `-rho div(u_n) w_i` to row i's test
+  function (SUPG's `- r' w`), so `lagged` adds `-tau_v rho div(u_n) R_{m,i} w_i dx`; `lagged_divergence_free` drops it
+  (unstated stays `current`). Kovasznay equal order, dolfinx, `u_n` the previous outer iterate, p error `lagged` / `lagged_divergence_free`
+  at 16, 32, 64, 128 cells: 7.000e-2 / 7.156e-2, 2.015e-2 / 2.026e-2, 5.607e-3 / 5.614e-3, 1.590e-3 / 1.590e-3 (the term follows
+  the discrete div u and goes to zero with h); the forms differ by exactly the term and agree for a divergence-free `u_n`.
 
 - **2026-12-16: the closure's relaxed equations are recorded (C42 round 10, item e; the last "not done" of round 5).**
   `ymf.dispersion.resolve` adds to each auxiliary an `equation` (`form: transport`, `relaxes_to`, `length`) and the block a

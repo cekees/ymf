@@ -274,8 +274,8 @@ ADVECTING_VELOCITY: Dict[str, str] = {
     "current": "the current iterate: the test function is the adjoint of the conservative flux's linearization, "
                "rho (v.grad)w plus the transposed term rho v_i R_j d_j w_i (proteus's kernel)",
     "lagged": "the previous time level's (a steady problem's previous iterate): the convective test function "
-              "rho (v_n.grad)w alone",
-    "lagged_divergence_free": "as lagged, and the lagged velocity is taken divergence free, so the conservative and "
+              "rho (v_n.grad)w and the divergence term -rho div(v_n) w that a divergence-free velocity drops",
+    "lagged_divergence_free": "as lagged, with div(v_n) = 0 taken as true (the divergence term is dropped), so the conservative and "
                               "the convective forms of the momentum equation coincide",
 }
 
