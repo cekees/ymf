@@ -42,7 +42,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 __all__ = ["FAMILIES", "ROLES", "TIME_INTEGRATION", "STABILIZATION", "TAU_FORMS", "ADVECTING_VELOCITY", "METRICS", "STABILIZATION_KEYS",
            "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "LAG_WHEN", "SCHEMES",
-           "STEP_CONTROL", "HOT_START_MODES", "PARTITION_TYPES", "RUN_KEYS", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
+           "STEP_CONTROL", "ELLIPTIC_MODES", "POTENTIALS", "HOT_START_MODES", "PARTITION_TYPES", "RUN_KEYS", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
            "INERTIA_FORMS", "LINEAR_SOLVERS", "COEFFICIENT_ROLES", "ALIASES",
            "canonical", "family_of", "role_of", "roles_of", "linear_solver_kind",
            "coefficient_by_role", "coefficient_roles", "check", "VocabularyError"]
@@ -349,6 +349,21 @@ STEP_CONTROL: Dict[str, str] = {
     "fixed": "a fixed step, dt",
 }
 
+#: ``elliptic_redistancing.mode`` (proteus RDLS ELLIPTIC_REDISTANCING; 0, the eikonal row, is the word's absence)
+ELLIPTIC_MODES: Dict[str, str] = {
+    "nonlinear_potential": "ELLIPTIC_REDISTANCING 1: a nonlinear diffusion of the single or double potential of |grad u|, "
+                           "residualEikonal w + (coeff + background) grad u . grad w + alpha (u - ref) delta w",
+    "linear_reconstruction": "ELLIPTIC_REDISTANCING 2: linear, residualEikonal w + (1 + background) grad u . grad w - q . grad w "
+                             "+ alpha (u - ref) delta w, q the C0 (lumped) normal reconstruction, rebuilt in the second stage "
+                             "of the two-stage Newton solve, once per step",
+    "nonlinear_reconstruction": "ELLIPTIC_REDISTANCING 3: the residual of 2, with q rebuilt every time the residual is set up",
+}
+
+POTENTIALS: Dict[str, str] = {
+    "single": "coeff = 1 - 1/|grad u| (proteus SINGLE_POTENTIAL 1; the default)",
+    "double": "coeff = 1 + 2|grad u|^2 - 3|grad u| (SINGLE_POTENTIAL 0)",
+}
+
 HOT_START_MODES: Dict[str, str] = {
     "continue": "resume the archived numerical state exactly (same time integrator, step controller, shock capturing and "
                 "step-size settings; otherwise the run stops and names what differs)",
@@ -492,7 +507,7 @@ COEFFICIENT_ROLES: Dict[str, Dict[str, str]] = {
 _KINDS: Dict[str, Dict[str, Any]] = {
     "family": FAMILIES, "role": {r: m for fam in ROLES.values() for r, m in fam.items()},
     "time_integration": TIME_INTEGRATION, "stabilization": STABILIZATION, "scheme": SCHEMES,
-    "step_control": STEP_CONTROL, "hot_start_mode": HOT_START_MODES, "partition_type": PARTITION_TYPES,
+    "step_control": STEP_CONTROL, "elliptic_mode": ELLIPTIC_MODES, "potential": POTENTIALS, "hot_start_mode": HOT_START_MODES, "partition_type": PARTITION_TYPES,
     "regularization": REGULARIZATIONS,
     "binding_meaning": BINDING_MEANINGS, "writes_back": WRITES_BACK,
     "linear_solver": LINEAR_SOLVERS, "coefficient_role": COEFFICIENT_ROLES,
@@ -612,6 +627,18 @@ def _check_boundary_kinds(strong: Dict[str, Any]) -> None:
                 raise VocabularyError(str(exc)) from None
 
 
+def _check_porosity_face(doc: Dict[str, Any]) -> None:
+    """A condition states ``porosity_face`` only in a model that has a porosity (a coefficient with role porosity)."""
+    strong = _strong(doc)
+    conditions = [("boundary_conditions[%d]" % i, bc) for i, bc in enumerate(strong.get("boundary_conditions") or [])]
+    for name, members in (strong.get("condition_sets") or {}).items():
+        conditions += [("condition_sets.%s[%d]" % (name, i), bc) for i, bc in enumerate(members or [])]
+    stated = [label for label, bc in conditions if isinstance(bc, dict) and bc.get("porosity_face") is not None]
+    if stated and "porosity" not in coefficient_roles(doc):
+        raise VocabularyError("model.strong_form.%s: porosity_face weights a face term by the porosity, and the model has no "
+                              "coefficient with role porosity" % stated[0])
+
+
 def _check_dispersion(doc: Dict[str, Any], block: Any, family: Optional[str], where: str) -> None:
     from ymf.dispersion import DispersionError, check as check_dispersion
     try:
@@ -647,6 +674,41 @@ def _check_spaces(block: Any, where: str) -> None:
 def _check_solver(solver: Any, where: str) -> None:
     if isinstance(solver, dict) and solver.get("linear_solver") is not None:
         _word("linear_solver", solver["linear_solver"], where + ".solver.linear_solver")
+
+
+def _check_redistancing_words(sub: Dict[str, Any], where: str) -> None:
+    """``elliptic_redistancing`` and ``interface_dirichlet`` of a sub-problem: their words, by name. What they read and
+    solve is checked where the sub-problem is split (ymf.symbolic.split)."""
+    block = sub.get("elliptic_redistancing")
+    if isinstance(block, dict):
+        here = where + ".elliptic_redistancing"
+        mode = _word("elliptic_mode", block["mode"], here + ".mode")
+        if block.get("potential") is not None:
+            _word("potential", block["potential"], here + ".potential")
+            if mode != "nonlinear_potential":
+                raise VocabularyError("%s.potential: the potential is the nonlinear diffusivity of mode nonlinear_potential, "
+                                      "not of %s" % (here, mode))
+        if block.get("penalty") is not None:
+            text = str(block["penalty"]).strip()
+            try:
+                value = float("inf") if text == "inf" else float(text)
+            except ValueError:
+                value = -1.0
+            if value < 0:
+                raise VocabularyError("%s.penalty: a number of 0 or more, or inf (the interface dofs held), not %r"
+                                      % (here, block["penalty"]))
+        if block.get("background_dissipation") is not None:
+            _number(block["background_dissipation"], here + ".background_dissipation", 0, False, "a number of 0 or more")
+        if sub.get("enforces") is None:
+            raise VocabularyError("%s: it replaces the eikonal row of a redistancing, so the sub-problem enforces "
+                                  "norm(∇φ) = 1" % here)
+    block = sub.get("interface_dirichlet")
+    if isinstance(block, dict):
+        here = where + ".interface_dirichlet"
+        if block.get("factor") is not None:
+            _number(block["factor"], here + ".factor", 0, True, "a number above 0")
+        if block.get("active") not in (None, "driver"):
+            raise VocabularyError("%s.active: driver (the solver sets it per solve), not %r" % (here, block["active"]))
 
 
 _WALL_LIMIT = re.compile(r"^(?:(\d+)-)?(\d+):(\d{1,2})(?::(\d{1,2}))?$")
@@ -748,6 +810,7 @@ def _check_entry(doc: Dict[str, Any], entry: Dict[str, Any], family: Optional[st
         if sub.get("time_integration") is not None:
             _word("time_integration", sub["time_integration"], here + ".time_integration")
         _check_stabilization(sub.get("stabilization"), here + ".stabilization")
+        _check_redistancing_words(sub, here)
         _check_lagged_coefficients(doc, sub, here)
         if sub.get("dispersion") is not None:
             _check_dispersion(doc, sub["dispersion"], family, here + ".dispersion")
@@ -796,6 +859,7 @@ def check(doc: Dict[str, Any]) -> None:
         found = families_of(doc)
         family = found[0] if len(found) == 1 else None
     _check_boundary_kinds(_strong(doc))
+    _check_porosity_face(doc)
     seen: Dict[str, str] = {}
     for name, entry in (_strong(doc).get("coefficients") or {}).items():
         if isinstance(entry, dict) and entry.get("role") is not None:

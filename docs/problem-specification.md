@@ -305,6 +305,15 @@ hydrograph; under `dirichlet` a stage hydrograph, a gauge reading against
 time, or a measured inlet temperature. A series is one number per time, so
 it is refused on a vector unknown: give one condition per component.
 
+**What a boundary value may depend on.** A `formula` is an expression in `x`, `y`, `z`, `t`, the model's coefficients
+(resolved to numbers or to their own formulas of the coordinates and time) and the functions of the notation; for a vector
+unknown, `(a, b)`. It may not name an unknown (refused: "depends on the unknowns"). The same words reach every reader of a
+spec: `adr_problem` and `split_problem` give the value as numpy code in `x y z t`, and the UFL emitter (`ymf.symbolic.ufl`)
+gives it as a UFL expression of `SpatialCoordinate` and the time `Constant` the driver sets each step, for Dirichlet, Neumann
+and Robin data alike. A `series` is the one piece of data that is a function of `t`; the UFL emitter reads it as the
+piecewise-linear expression it is (end values held), and the two other readers pass it on as data (`series`) as before.
+Tests: `tests/test_boundary_values_x_t.py`.
+
 **`weak_forms`**: each has a `label`, `provenance`, a `derivation`, the
 trial and test `solution_spaces`, and the `bilinear` and `linear` forms.
 Optional notes record inf-sup stability, existence, uniqueness and
@@ -1167,6 +1176,14 @@ in `θ`. Checked on load: the name is a coefficient of the model; no `of` or `ca
 unknown (`depends_on`) is a function of the state and is refused. A sub-problem that does not say it keeps the coefficient's
 formula (the NCLS equation carries no porosity at all).
 
+**The porosity convention of a Dirichlet face term.** With a porosity `θ` the momentum equation `θ ∇p` integrates by parts to
+`θ p n` on the boundary, so the consistent face term of a pressure condition would be `θ n (p_bc − p)`. Proteus's RANS2P (and the
+engine's kernels, whose `vms_faces.h` divides by `θ` to match) use `n (p_bc − p)`, without `θ`. A Dirichlet condition may state which:
+`porosity_face: omitted` (the default, Proteus's convention) or `included` (`θ n (p_bc − p)`); `ymf.boundaries.POROSITY_FACE` holds the
+words. It is refused on a model with no coefficient of `role: porosity`, and on a condition that imposes no value. `split_problem` gives
+every Dirichlet condition of a sub-problem that uses the porosity its `porosity_face` (the default written out), so a generator reads the
+convention from the spec and does not choose it by the model's name; a model without porosity is unchanged.
+
 **An exact cut-cell sign.** `regularize: {sign: {by: exact_cut_cells}}` (or `heaviside`; the entry's and a sub-problem's,
 as the smoothed words) states Proteus's `useExact` redistancing and mass correction: `heaviside(a)` and `sign(a)` of a field
 `a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the
@@ -1198,6 +1215,37 @@ of the solve, not a term of the weak form: the ADR form is unchanged and `split_
 to}`. The unknown must be a scalar the sub-problem solves. `regularize: {norm: {by: derivative_shift, width: 1e-12}}` keeps the
 value of `norm(v)` and makes its derivative `v / (norm(v) + width)`, Proteus's `dH = S ∇u / (|∇u| + 1e-12)`: the redistancing
 Jacobian has no vanishing denominator where `∇u = 0`, which the plain derivative `v / norm(v)` does. The width is required.
+
+**A frozen-interface weak Dirichlet term (Proteus's `freezeLevelSet = 0`).** A redistancing sub-problem may state
+`interface_dirichlet: {reference: φs, width: εr, factor: 10, unknown: φ, active: driver}` (`reference` and `width` required;
+`factor` is `weakDirichletFactor`, default 10; `unknown` defaults to the one the sub-problem solves, a scalar). It is the reaction
+`S (factor / h_phi) D(εr, φs) (φs − φ)` on the element residual (RDLS.h 484-500) and `−S (factor / h_phi) D(εr, φs) ψ_j` on its
+Jacobian (909-916), holding `φ` to its starting value `reference` on the interface band: linear in `φ`, with a coefficient that does
+not depend on it. `D` is the regularized Dirac of `reference` of width `width` (the solver supplies it per point, as `H_a` of an exact
+cut-cell sign: `dirac: {name: D_φs, of, width}`), `h_phi` the nodal-interpolated element diameter (a mesh symbol), and `S` a scalar the
+driver sets for each solve (`switch`: 1 is `freezeLevelSet = 0`, the term acts; 0 is `freezeLevelSet = 1`, off). `split_problem` records
+`interface_dirichlet: {unknown, reference, factor, width, dirac, mesh_symbols, coefficient, switch, terms}`. Like `pin` it is not a term
+of the ADR form (unchanged), so a spec without it splits to the same data as before (hashes of the split of every fixture's
+sub-problems equal before and after), and with `S = 0` the kernel is today's `rdls_proteus`.
+
+**Elliptic redistancing (Proteus's `ELLIPTIC_REDISTANCING` 1, 2, 3).** `elliptic_redistancing: {mode, of, width, potential, penalty,
+background_dissipation, reference}` on a sub-problem that `enforces: norm(∇φ) = 1` replaces the eikonal Hamiltonian row:
+
+| `mode` | Proteus | residual (RDLS.h 1257-1330) |
+|---|---|---|
+| `nonlinear_potential` | 1 | `residualEikonal w + (coeff + β h_e) ∇u·∇w + α (u − reference) δ w`; the Jacobian adds `coeff1 ∇ψ_j·∇w + coeff2 dV (∇u·∇ψ_i)(∇u·∇ψ_j)` (1604-1612) |
+| `linear_reconstruction` | 2 | `residualEikonal w + (1 + β h_e) ∇u·∇w − q·∇w + α (u − reference) δ w`, `q` rebuilt in the second stage of the two-stage Newton solve, once per step |
+| `nonlinear_reconstruction` | 3 | the residual of 2, with `q` rebuilt every time the residual is set up |
+
+`residualEikonal = S(of) (|∇u| − 1)` with `S = 2 H(width, of) − 1`; `δ = D(width, of)`; `of` is the level set read at the start of the
+solve and `width` an expression of the binds (`εr`). `potential` (`single`, the default, or `double`; mode 1 only) picks `coeff`:
+`1 − 1/|∇u|` or `1 + 2|∇u|² − 3|∇u|`, with `|∇u|` shifted by `1e-10`. `penalty` is `α` (default `1e9`; `inf` holds the interface
+dofs to `reference`, Proteus's `alpha='inf'`, `pins_interface: true`), `background_dissipation` is `β` (default 1, times the element
+diameter `h_e`), `reference` the field `α` pulls to (default `of`; Proteus's `phi_dof`). `q` is the lumped L2 projection of `∇φ/|∇φ|`, a
+driver step the solver supplies per point (`reads: {q_x, q_y: via driver}`). `split_problem` records the block as plain data (`mode`,
+`proteus`, `unknown`, `of`, `reference`, `delta`, `sign`, `diffusivity` with the numpy code of `coeff`, `coeff1`, `coeff2` in
+`norm_grad_u`, `penalty`, `background_dissipation`, `mesh_symbols`), the ADR form unchanged. `ymf.vocabulary.ELLIPTIC_MODES` and
+`POTENTIALS` hold the words.
 
 **The dispersive family** (`ymf.dispersion`): the model is the shallow-water one with the dispersive pressure `Pd` and bed
 force `Qd` as coefficients (roles `dispersive_pressure`, `dispersive_bed_force`), and a sub-problem states the closure

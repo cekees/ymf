@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-__all__ = ["BoundaryError", "BOUNDARY_KINDS", "WEAK_FORMS", "kind_of", "check_condition", "kinds"]
+__all__ = ["BoundaryError", "BOUNDARY_KINDS", "WEAK_FORMS", "POROSITY_FACE", "kind_of", "check_condition", "kinds"]
 
 
 class BoundaryError(ValueError):
@@ -49,6 +49,15 @@ WEAK_FORMS: Dict[str, str] = {
     "symmetric": "SIPG: the adjoint consistency term with the sign that keeps the form symmetric",
     "nonsymmetric": "NIPG: the adjoint consistency term with the opposite sign",
     "incomplete": "IIPG: no adjoint consistency term",
+}
+
+#: ``porosity_face``: the weight of a Dirichlet condition's face term in a model with a porosity theta. A momentum equation
+#: with ``theta grad p`` integrates by parts to ``theta p n`` on the boundary, so the consistent face term of a pressure
+#: condition is ``theta n (p_bc - p)`` (``included``). Proteus's RANS2P, VOF and the engine's kernels use ``n (p_bc - p)``
+#: (``omitted``), and ymf says so: ``omitted`` is the default, the convention the solvers match.
+POROSITY_FACE: Dict[str, str] = {
+    "omitted": "the face term is n (p_bc - p), without the porosity (proteus; the default)",
+    "included": "the face term is theta n (p_bc - p), the weight that the integration by parts of theta grad p gives",
 }
 
 #: the types a condition's kind is chosen for (the Dirichlet part), and the types that are always ``none``
@@ -87,6 +96,13 @@ def check_condition(condition: Dict[str, Any], where: str) -> None:
         raise BoundaryError(
             "%s: a %s condition imposes a value, strong or weak; to impose nothing give no condition, or open"
             % (where, kind))
+    if condition.get("porosity_face") is not None:
+        if kind not in _DIRICHLET:
+            raise BoundaryError("%s: porosity_face weights the face term of a Dirichlet condition; this is a %s one"
+                                % (where, kind))
+        if str(condition["porosity_face"]) not in POROSITY_FACE:
+            raise BoundaryError("%s: porosity_face %s is not one of %s"
+                                % (where, condition["porosity_face"], ", ".join(POROSITY_FACE)))
     weak = kind_of(condition) == "weak"
     if has_weak_keys and not weak:
         raise BoundaryError("%s: %s belong to a weak condition (imposed: weak); this one is %s" % (

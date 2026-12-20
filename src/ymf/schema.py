@@ -281,6 +281,17 @@ SubproblemDef = Map({
     # dofs held at their starting value: those of `unknown` whose starting value is within `within` (an expression of
     # the sub-problem's binds) of zero: proteus's RDLS interface pin. A constraint on dofs, not a term of the weak form.
     Optional("pin"): Map({"unknown": Str(), "within": Str(), Optional("to"): Enum(["start_value"])}),
+    # proteus's RDLS freezeLevelSet = 0 (C18): a weak Dirichlet term pinning `unknown` to the field `reference` read at the
+    # start of the solve, on the interface band of the regularized Dirac of width `width`; the driver switches it per solve
+    # (ymf.symbolic.split._interface_dirichlet). Unstated: no term, as before.
+    Optional("interface_dirichlet"): Map({
+        "reference": Str(), "width": Str(), Optional("unknown"): Str(), Optional("factor"): Float(),
+        Optional("active"): Str()}),
+    # proteus's RDLS ELLIPTIC_REDISTANCING 1, 2, 3 (C18): the eikonal row replaced by an elliptic one (ymf.vocabulary
+    # ELLIPTIC_MODES; ymf.symbolic.split._elliptic_redistancing). Unstated: the eikonal row, as before.
+    Optional("elliptic_redistancing"): Map({
+        "mode": Str(), "of": Str(), "width": Str(), Optional("potential"): Str(), Optional("penalty"): Str(),
+        Optional("background_dissipation"): Float(), Optional("reference"): Str()}),
     Optional("spin_up"): Bool(),
     # what it does, a word of ymf.vocabulary.ROLES for the model's family;
     # read from the structure above and written by closure, so a stated
@@ -480,6 +491,9 @@ _CONDITION_FIELDS = {
     # (ymf.boundaries); checked on load against the condition's type
     Optional("penalty"): Float(),
     Optional("form"): Enum(["symmetric", "nonsymmetric", "incomplete"]),
+    # the porosity weight of the face term of a Dirichlet condition in a model with a porosity coefficient:
+    # omitted (proteus's n (p_bc - p); the default) or included (theta n (p_bc - p)); ymf.boundaries.POROSITY_FACE
+    Optional("porosity_face"): Str(),
     Optional("expanded_from"): Map({Optional("type"): Str(), Optional("set"): Str()}),
     Optional("value"): Float(),
     # A value that varies along the boundary or in time: an expression
