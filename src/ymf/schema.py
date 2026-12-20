@@ -179,7 +179,7 @@ SolverConfig = Map(
         # written; an option that takes none is given "".
         Optional("petsc_options"): MapPattern(Str(), Str()),
         Optional("tolerance"): Float(),
-        # the nonlinear iteration's own stopping words (proteus n-module nl_atol_res, nl_rtol_res; max_iterations is
+        # the nonlinear iteration's own stopping words (proteus n-module nl_atol_res, tolFac; max_iterations is
         # maxNonlinearIts): checked on load in ymf.vocabulary
         Optional("nonlinear_atol"): Float(),
         Optional("nonlinear_rtol"): Float(),
