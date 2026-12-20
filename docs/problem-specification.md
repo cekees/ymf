@@ -671,14 +671,14 @@ Each key is one proteus option (`ymf.vocabulary.RUN_KEYS` holds this table):
 | `step_control.dt_init` | number > 0 | `outputStepping.dt_init` (`so.tnList[1]`) |
 | `step_control.dt_fixed` | number > 0 | `outputStepping.dt_fixed` (`so.dt_system_fixed`) |
 | `solver.nonlinear_atol` | number > 0 | n-module `nl_atol_res` |
-| `solver.nonlinear_rtol` | number > 0 | n-module `nl_rtol_res` |
+| `solver.nonlinear_rtol` | number > 0 | n-module `tolFac` |
 | `solver.max_iterations` | integer >= 1 | n-module `maxNonlinearIts` (already read) |
 
 Refused on load, by name: a `hot_start_mode` or `partition_type` that is not a word above; `state`, `hot_start_time` or
 `hot_start_mode` without `hot_start: true`; a `wall_limit` that is not `HH:MM:SS` (minutes and seconds below 60); an
 empty `state` or `petsc_file`; a time step or tolerance of 0 or less; `dt_fixed` with `step_control.type: min_cfl` or
 with `cfl`. `solver.tolerance` is unchanged (ymf_run's Newton tolerance); the `nonlinear_*` words are the proteus
-residual tolerances. The `solver` words may also be stated per sub-problem.
+nonlinear tolerances (`nl_atol_res`, `tolFac`). The `solver` words may also be stated per sub-problem.
 
 ## The domain
 

@@ -379,7 +379,7 @@ RUN_KEYS: Dict[str, Dict[str, str]] = {
     "step_control.dt_init": {"type": "float > 0", "proteus": "outputStepping.dt_init (so.tnList[1])"},
     "step_control.dt_fixed": {"type": "float > 0", "proteus": "outputStepping.dt_fixed (so.dt_system_fixed)"},
     "solver.nonlinear_atol": {"type": "float > 0", "proteus": "n-module nl_atol_res"},
-    "solver.nonlinear_rtol": {"type": "float > 0", "proteus": "n-module nl_rtol_res"},
+    "solver.nonlinear_rtol": {"type": "float > 0", "proteus": "n-module tolFac"},
     "solver.max_iterations": {"type": "int >= 1", "proteus": "n-module maxNonlinearIts (already read)"},
 }
 
