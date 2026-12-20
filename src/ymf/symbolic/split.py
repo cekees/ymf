@@ -204,6 +204,95 @@ def _pin(pin, own, bound, dim, where):
     return {"unknown": pin["unknown"], "within": to_code(within), "to": pin.get("to", "start_value")}
 
 
+def _interface_dirichlet(block, own, known, bound, dim, where):
+    """``interface_dirichlet: {reference, width, factor, active}``: proteus's RDLS ``freezeLevelSet = 0`` as plain data. A
+    weak Dirichlet reaction that holds ``unknown`` to ``reference`` (the field it is read as at the start of the solve) on the
+    interface band::
+
+        residual   += S (factor/h_phi) D(width, reference) (reference - u) w
+        jacobian   += -S (factor/h_phi) D(width, reference) psi_j w
+
+    ``D`` is the regularized Dirac of ``reference``, supplied per point by the solver (``dirac``); ``h_phi`` the nodal-
+    interpolated element diameter (a mesh symbol); ``S`` a scalar the driver sets per solve (``switch``): 1 is freezeLevelSet = 0,
+    0 is freezeLevelSet = 1. The coefficient does not depend on u. Not a term of the ADR form (unchanged), so a sub-problem
+    without the word is unchanged."""
+    unknown = block.get("unknown") or (next(iter(own)) if len(own) == 1 else None)
+    if unknown is None or unknown not in own:
+        raise SymbolicError("%s: interface_dirichlet.unknown is %r, which the sub-problem does not solve (it solves %s); name "
+                            "one" % (where, block.get("unknown"), ", ".join(own) or "nothing"))
+    if own[unknown] != 0:
+        raise SymbolicError("%s: interface_dirichlet.unknown %s is a vector; the term holds a scalar" % (where, unknown))
+    if block["reference"] not in known:
+        raise SymbolicError("%s: interface_dirichlet.reference is %r, which the sub-problem does not read (it reads %s)"
+                            % (where, block["reference"], ", ".join(sorted(known)) or "nothing"))
+    try:
+        width = parse_expression(block["width"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: interface_dirichlet.width: %s" % (where, exc)) from exc
+    factor = float(block.get("factor", 10.0))
+    ref, dirac = block["reference"], "D_" + block["reference"]
+    return {"unknown": unknown, "reference": ref, "factor": factor, "width": to_code(width),
+            "dirac": {"name": dirac, "of": ref, "width": to_code(width), "by": "smoothed_heaviside_derivative"},
+            "mesh_symbols": ["h_phi"], "coefficient": "%r*%s/h_phi" % (factor, dirac),
+            "switch": {"name": "interface_dirichlet_active", "set_by": "driver", "on": 1, "off": 0,
+                       "proteus": "freezeLevelSet = 0 is on, 1 is off"},
+            "terms": {"residual": "S*coefficient*(%s - %s)*w" % (ref, unknown),
+                      "jacobian": "-S*coefficient*psi_j*w"}}
+
+
+def _elliptic_redistancing(block, own, known, bound, dim, where):
+    """``elliptic_redistancing: {mode, of, width, potential, penalty, background_dissipation, reference}``: proteus's RDLS
+    ``ELLIPTIC_REDISTANCING`` 1, 2, 3 as plain data. In place of the eikonal Hamiltonian row (the ADR form, unchanged)::
+
+        residual   = residualEikonal w + (d + beta h_e) grad u . grad w [- q . grad w] + alpha (u - reference) delta w
+        jacobian   = Hamiltonian' + (1 + beta h_e) grad psi_j . grad w [+ the nonlinear terms, mode 1]
+                     + (i == j) alpha delta w                                               (lumped)
+
+    with ``d`` the potential's diffusivity (mode 1) or 1 (modes 2, 3), ``beta`` the background dissipation, ``delta`` the Dirac
+    of width ``width`` at the field ``of``, ``q`` the lumped C0 normal reconstruction the driver supplies (``reads``). Mode 1's
+    Jacobian adds ``coeff1 grad psi_j . grad w + coeff2 dV (grad u . grad psi_i)(grad u . grad psi_j)``. The block carries the
+    formulas as numpy code in ``norm_grad_u`` (``|grad u| + 1e-10``)."""
+    mode = block["mode"]
+    unknown = next(iter(own)) if len(own) == 1 else None
+    if unknown is None or own[unknown] != 0:
+        raise SymbolicError("%s: elliptic_redistancing is a scalar redistancing: the sub-problem solves %s"
+                            % (where, ", ".join(own) or "nothing"))
+    for key in ("of", "reference"):
+        field = block.get(key, block["of"])
+        if field not in known:
+            raise SymbolicError("%s: elliptic_redistancing.%s is %r, which the sub-problem does not read (it reads %s)"
+                                % (where, key, field, ", ".join(sorted(known)) or "nothing"))
+    try:
+        width = parse_expression(block["width"], Space(dim, {}, bound))
+    except SymbolicError as exc:
+        raise SymbolicError("%s: elliptic_redistancing.width: %s" % (where, exc)) from exc
+    text = str(block.get("penalty", "1e9")).strip()
+    penalty = float("inf") if text == "inf" else float(text)
+    beta = float(block.get("background_dissipation", 1.0))
+    potential = block.get("potential", "single")
+    if mode == "nonlinear_potential":
+        coeff = ("1 - 1/norm_grad_u" if potential == "single" else "1 + 2*norm_grad_u**2 - 3*norm_grad_u")
+        coeff1 = "0" if potential == "single" else "numpy.maximum(1e-10, 2*norm_grad_u**2 - 3*norm_grad_u)"
+        coeff2 = "1/norm_grad_u**3" if potential == "single" else "numpy.maximum(1e-10, 4 - 3/norm_grad_u)"
+        diffusivity = {"coefficient": coeff, "jacobian": {"coeff1": coeff1, "coeff2": coeff2}}
+        reads = {}
+    else:
+        diffusivity = {"coefficient": "1", "reconstruction": "q"}
+        reads = {"q_%s" % axis: {"at": "current_step", "via": "driver", "of": "normal_reconstruction",
+                                 "components": ["q_%s" % axis]} for axis in "xyz"[:dim]}
+    ref = block.get("reference", block["of"])
+    return dict({"mode": mode, "proteus": {"nonlinear_potential": 1, "linear_reconstruction": 2,
+                                           "nonlinear_reconstruction": 3}[mode],
+                 "unknown": unknown, "of": block["of"], "reference": ref,
+                 "delta": {"name": "delta", "of": block["of"], "width": to_code(width),
+                           "by": "smoothed_heaviside_derivative"},
+                 "sign": {"by": "smoothed_sign", "of": block["of"], "width": to_code(width)},
+                 "diffusivity": diffusivity, "penalty": penalty if penalty != float("inf") else "inf",
+                 "pins_interface": penalty == float("inf"),
+                 "background_dissipation": {"factor": beta, "coefficient": "%r*h_e" % beta},
+                 "mesh_symbols": ["h_e"], "shift": 1e-10}, **({"reads": reads} if reads else {}))
+
+
 def _cut_note(by, cut_fields):
     """What ``exact_cut_cells`` of an argument holding an unknown adds to the record: its derivative is the surface Dirac
     (``derivative: surface_dirac``), and the argument when only one was written."""
@@ -365,6 +454,11 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
                     stabilization["background_diffusion"], known, bound, dim, where))
         if sub.get("pin"):
             record["pin"] = _pin(sub["pin"], own, bound, dim, where)
+        if sub.get("interface_dirichlet"):
+            record["interface_dirichlet"] = _interface_dirichlet(sub["interface_dirichlet"], own, known, bound, dim, where)
+        if sub.get("elliptic_redistancing"):
+            record["elliptic_redistancing"] = _elliptic_redistancing(
+                sub["elliptic_redistancing"], own, known, bound, dim, where)
         smooth = _regularizations(entry, sub, bound, dim, where)
         cut_fields: Dict[str, Tuple[str, Optional[str]]] = {}
         functions = {fn: (_cut_cell_function(fn, dim, known, cut_fields, where, [n if r == 0 else "%s_%d" % (n, i) for n, r in own.items() for i in range(dim if r else 1)]) if by == CUT_CELLS else
@@ -457,6 +551,12 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         record["boundary_conditions"] = _conditions(strong, own, carried, space, dim,
                                                     lower, upper, where, indicators,
                                                     order=[s["name"] for s in subproblems], me=sub["name"])
+        if "porosity" in record.get("coefficient_roles", {}):
+            # the face weight of a Dirichlet condition of a sub-problem that carries the porosity is stated, not left to
+            # the solver: omitted (proteus's n (p_bc - p)) unless the spec says included (ymf.boundaries.POROSITY_FACE)
+            for entry_bc in record["boundary_conditions"]:
+                if entry_bc.get("type") == "dirichlet":
+                    entry_bc.setdefault("porosity_face", "omitted")
         out_subs.append(record)
 
     initial = {}
@@ -543,7 +643,7 @@ def _conditions(strong, own, carried, space, dim, lower, upper, where,
         _restrict(entry, bc, claimed, space, where)
         if target != variable:
             entry["carried_by"] = target
-        for key in ("component", "only", "imposed", "expanded_from"):
+        for key in ("component", "only", "imposed", "expanded_from", "porosity_face"):
             if bc.get(key) is not None:
                 entry[key] = bc[key]
         _kind(entry, bc)

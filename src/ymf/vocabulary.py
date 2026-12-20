@@ -42,7 +42,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 __all__ = ["FAMILIES", "ROLES", "TIME_INTEGRATION", "STABILIZATION", "TAU_FORMS", "ADVECTING_VELOCITY", "METRICS", "STABILIZATION_KEYS",
            "SHOCK_CAPTURING_KEYS", "BACKGROUND_DIFFUSION_KEYS", "LAG_WHEN", "SCHEMES",
-           "STEP_CONTROL", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
+           "STEP_CONTROL", "ELLIPTIC_MODES", "POTENTIALS", "HOT_START_MODES", "PARTITION_TYPES", "RUN_KEYS", "REGULARIZATIONS", "BINDING_MEANINGS", "WRITES_BACK",
            "INERTIA_FORMS", "LINEAR_SOLVERS", "COEFFICIENT_ROLES", "ALIASES",
            "canonical", "family_of", "role_of", "roles_of", "linear_solver_kind",
            "coefficient_by_role", "coefficient_roles", "check", "VocabularyError"]
@@ -349,6 +349,55 @@ STEP_CONTROL: Dict[str, str] = {
     "fixed": "a fixed step, dt",
 }
 
+#: ``elliptic_redistancing.mode`` (proteus RDLS ELLIPTIC_REDISTANCING; 0, the eikonal row, is the word's absence)
+ELLIPTIC_MODES: Dict[str, str] = {
+    "nonlinear_potential": "ELLIPTIC_REDISTANCING 1: a nonlinear diffusion of the single or double potential of |grad u|, "
+                           "residualEikonal w + (coeff + background) grad u . grad w + alpha (u - ref) delta w",
+    "linear_reconstruction": "ELLIPTIC_REDISTANCING 2: linear, residualEikonal w + (1 + background) grad u . grad w - q . grad w "
+                             "+ alpha (u - ref) delta w, q the C0 (lumped) normal reconstruction, rebuilt in the second stage "
+                             "of the two-stage Newton solve, once per step",
+    "nonlinear_reconstruction": "ELLIPTIC_REDISTANCING 3: the residual of 2, with q rebuilt every time the residual is set up",
+}
+
+POTENTIALS: Dict[str, str] = {
+    "single": "coeff = 1 - 1/|grad u| (proteus SINGLE_POTENTIAL 1; the default)",
+    "double": "coeff = 1 + 2|grad u|^2 - 3|grad u| (SINGLE_POTENTIAL 0)",
+}
+
+HOT_START_MODES: Dict[str, str] = {
+    "continue": "resume the archived numerical state exactly (same time integrator, step controller, shock capturing and "
+                "step-size settings; otherwise the run stops and names what differs)",
+    "restart": "continue the solution only and rebuild the history from it, so those settings may change",
+}
+
+PARTITION_TYPES: Dict[str, str] = {
+    "node": "partition by nodes (proteus MeshParallelPartitioningTypes.node, 1; the default)",
+    "element": "partition by elements (MeshParallelPartitioningTypes.element, 0)",
+}
+
+#: the run-control words of an entry's ``run`` block, ``step_control`` and ``solver``, each with the one proteus option
+#: it is (C5 R1): ``where`` is the block, ``proteus`` the option a dispatcher sets, ``type`` what it takes. Every key
+#: is optional; unstated is today's behaviour. docs/problem-specification.md § Running a spec prints this table.
+RUN_KEYS: Dict[str, Dict[str, str]] = {
+    "run.hot_start": {"type": "bool", "proteus": "pro run -H / --hot-start (opts.hotStart)"},
+    "run.hot_start_time": {"type": "float >= 0", "proteus": "pro run -t / --hot-start-time (opts.hotStartTime)"},
+    "run.hot_start_mode": {"type": "continue | restart", "proteus": "pro run --hot-start-mode (opts.hotStartMode)"},
+    "run.state": {"type": "path", "proteus": "the archive -H reads: the run's own archive (its name, in -D / --data-dir); "
+                                             "a dispatcher places or links this one there"},
+    "run.wall_limit": {"type": "HH:MM:SS | D-HH:MM:SS | scheduler",
+                       "proteus": "pro run --wall-limit (opts.wallLimit; proteus.WallLimit.parse_duration)"},
+    "run.archive_all_steps": {"type": "bool", "proteus": "TwoPhaseFlow outputStepping.archiveAllSteps "
+                                                         "(so.archiveFlag EVERY_SEQUENCE_STEP)"},
+    "run.petsc_file": {"type": "path", "proteus": "pro run -O / --petsc-file"},
+    "run.partition_type": {"type": "node | element", "proteus": "n-module parallelPartitioningType "
+                                                              "(MeshTools.MeshParallelPartitioningTypes)"},
+    "step_control.dt_init": {"type": "float > 0", "proteus": "outputStepping.dt_init (so.tnList[1])"},
+    "step_control.dt_fixed": {"type": "float > 0", "proteus": "outputStepping.dt_fixed (so.dt_system_fixed)"},
+    "solver.nonlinear_atol": {"type": "float > 0", "proteus": "n-module nl_atol_res"},
+    "solver.nonlinear_rtol": {"type": "float > 0", "proteus": "n-module tolFac"},
+    "solver.max_iterations": {"type": "int >= 1", "proteus": "n-module maxNonlinearIts (already read)"},
+}
+
 REGULARIZATIONS: Dict[str, str] = {
     "smoothed_heaviside": "H_ε(φ) = (1 + φ/ε + sin(πφ/ε)/π)/2 on |φ| ≤ ε",
     "smoothed_sign": "2 H_ε − 1",
@@ -458,7 +507,8 @@ COEFFICIENT_ROLES: Dict[str, Dict[str, str]] = {
 _KINDS: Dict[str, Dict[str, Any]] = {
     "family": FAMILIES, "role": {r: m for fam in ROLES.values() for r, m in fam.items()},
     "time_integration": TIME_INTEGRATION, "stabilization": STABILIZATION, "scheme": SCHEMES,
-    "step_control": STEP_CONTROL, "regularization": REGULARIZATIONS,
+    "step_control": STEP_CONTROL, "elliptic_mode": ELLIPTIC_MODES, "potential": POTENTIALS, "hot_start_mode": HOT_START_MODES, "partition_type": PARTITION_TYPES,
+    "regularization": REGULARIZATIONS,
     "binding_meaning": BINDING_MEANINGS, "writes_back": WRITES_BACK,
     "linear_solver": LINEAR_SOLVERS, "coefficient_role": COEFFICIENT_ROLES,
     "lag_when": LAG_WHEN, "tau_form": TAU_FORMS, "advecting_velocity": ADVECTING_VELOCITY, "metric": METRICS, "stabilization_key": STABILIZATION_KEYS,
@@ -577,6 +627,18 @@ def _check_boundary_kinds(strong: Dict[str, Any]) -> None:
                 raise VocabularyError(str(exc)) from None
 
 
+def _check_porosity_face(doc: Dict[str, Any]) -> None:
+    """A condition states ``porosity_face`` only in a model that has a porosity (a coefficient with role porosity)."""
+    strong = _strong(doc)
+    conditions = [("boundary_conditions[%d]" % i, bc) for i, bc in enumerate(strong.get("boundary_conditions") or [])]
+    for name, members in (strong.get("condition_sets") or {}).items():
+        conditions += [("condition_sets.%s[%d]" % (name, i), bc) for i, bc in enumerate(members or [])]
+    stated = [label for label, bc in conditions if isinstance(bc, dict) and bc.get("porosity_face") is not None]
+    if stated and "porosity" not in coefficient_roles(doc):
+        raise VocabularyError("model.strong_form.%s: porosity_face weights a face term by the porosity, and the model has no "
+                              "coefficient with role porosity" % stated[0])
+
+
 def _check_dispersion(doc: Dict[str, Any], block: Any, family: Optional[str], where: str) -> None:
     from ymf.dispersion import DispersionError, check as check_dispersion
     try:
@@ -614,6 +676,102 @@ def _check_solver(solver: Any, where: str) -> None:
         _word("linear_solver", solver["linear_solver"], where + ".solver.linear_solver")
 
 
+def _check_redistancing_words(sub: Dict[str, Any], where: str) -> None:
+    """``elliptic_redistancing`` and ``interface_dirichlet`` of a sub-problem: their words, by name. What they read and
+    solve is checked where the sub-problem is split (ymf.symbolic.split)."""
+    block = sub.get("elliptic_redistancing")
+    if isinstance(block, dict):
+        here = where + ".elliptic_redistancing"
+        mode = _word("elliptic_mode", block["mode"], here + ".mode")
+        if block.get("potential") is not None:
+            _word("potential", block["potential"], here + ".potential")
+            if mode != "nonlinear_potential":
+                raise VocabularyError("%s.potential: the potential is the nonlinear diffusivity of mode nonlinear_potential, "
+                                      "not of %s" % (here, mode))
+        if block.get("penalty") is not None:
+            text = str(block["penalty"]).strip()
+            try:
+                value = float("inf") if text == "inf" else float(text)
+            except ValueError:
+                value = -1.0
+            if value < 0:
+                raise VocabularyError("%s.penalty: a number of 0 or more, or inf (the interface dofs held), not %r"
+                                      % (here, block["penalty"]))
+        if block.get("background_dissipation") is not None:
+            _number(block["background_dissipation"], here + ".background_dissipation", 0, False, "a number of 0 or more")
+        if sub.get("enforces") is None:
+            raise VocabularyError("%s: it replaces the eikonal row of a redistancing, so the sub-problem enforces "
+                                  "norm(∇φ) = 1" % here)
+    block = sub.get("interface_dirichlet")
+    if isinstance(block, dict):
+        here = where + ".interface_dirichlet"
+        if block.get("factor") is not None:
+            _number(block["factor"], here + ".factor", 0, True, "a number above 0")
+        if block.get("active") not in (None, "driver"):
+            raise VocabularyError("%s.active: driver (the solver sets it per solve), not %r" % (here, block["active"]))
+
+
+_WALL_LIMIT = re.compile(r"^(?:(\d+)-)?(\d+):(\d{1,2})(?::(\d{1,2}))?$")
+
+
+def _number(value: Any, where: str, low: float, strict: bool, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise VocabularyError("%s: %s, not %r" % (where, what, value))
+    if value < low or (strict and value == low) or value != value:
+        raise VocabularyError("%s: %s, not %r" % (where, what, value))
+    return value
+
+
+def _check_run_words(entry: Dict[str, Any], where: str) -> None:
+    """The run-control words of an entry (RUN_KEYS): ``run``, ``step_control.dt_*`` and the solvers' nonlinear
+    stopping words, by name."""
+    step = entry.get("step_control")
+    if isinstance(step, dict):
+        for key in ("dt_init", "dt_fixed"):
+            if step.get(key) is not None:
+                _number(step[key], "%s.step_control.%s" % (where, key), 0, True, "a time step is a number above 0")
+        if step.get("dt_fixed") is not None:
+            if step.get("type") not in (None, "fixed"):
+                raise VocabularyError("%s.step_control.dt_fixed: a fixed step goes with step_control.type fixed (or no "
+                                      "type), not %s" % (where, step["type"]))
+            if step.get("cfl") is not None:
+                raise VocabularyError("%s.step_control: dt_fixed and cfl both set the step; state one" % (where,))
+    solvers = [(entry.get("solver"), where + ".solver")]
+    solvers += [(sub.get("solver"), "%s.subproblems[%s].solver" % (where, sub.get("name", "?")))
+                for sub in entry.get("subproblems") or [] if isinstance(sub, dict)]
+    for solver, here in solvers:
+        if not isinstance(solver, dict):
+            continue
+        for key in ("nonlinear_atol", "nonlinear_rtol"):
+            if solver.get(key) is not None:
+                _number(solver[key], "%s.%s" % (here, key), 0, True, "a tolerance is a number above 0")
+        if solver.get("max_iterations") is not None:
+            _number(solver["max_iterations"], here + ".max_iterations", 1, False, "a count of at least 1")
+    run = entry.get("run")
+    if not isinstance(run, dict):
+        return
+    here = where + ".run"
+    if run.get("hot_start_time") is not None:
+        _number(run["hot_start_time"], here + ".hot_start_time", 0, False, "a time of 0 or more")
+    if run.get("hot_start_mode") is not None:
+        _word("hot_start_mode", run["hot_start_mode"], here + ".hot_start_mode")
+    if run.get("partition_type") is not None:
+        _word("partition_type", run["partition_type"], here + ".partition_type")
+    if not run.get("hot_start"):
+        stated = [k for k in ("hot_start_time", "hot_start_mode", "state") if run.get(k) is not None]
+        if stated:
+            raise VocabularyError("%s.%s: it restarts a run, and hot_start is not true" % (here, stated[0]))
+    for key in ("state", "petsc_file"):
+        if run.get(key) is not None and not str(run[key]).strip():
+            raise VocabularyError("%s.%s: a file name, not an empty string" % (here, key))
+    limit = run.get("wall_limit")
+    if limit is not None and str(limit) != "scheduler":
+        found = _WALL_LIMIT.match(str(limit))
+        if not found or (found.group(4) is not None and int(found.group(4)) > 59) or int(found.group(3)) > 59:
+            raise VocabularyError("%s.wall_limit: HH:MM:SS (hours may exceed 24; minutes and seconds below 60), "
+                                  "D-HH:MM:SS, or scheduler, not %r" % (here, limit))
+
+
 def _check_entry(doc: Dict[str, Any], entry: Dict[str, Any], family: Optional[str]) -> None:
     where = "solution_paths.discretizations[%s]" % (entry.get("name", "?"),)
     _check_solver(entry.get("solver"), where)
@@ -635,6 +793,7 @@ def _check_entry(doc: Dict[str, Any], entry: Dict[str, Any], family: Optional[st
                     "%s.discretization: the scheme %s has no option %s; its options are %s"
                     % (where, scheme, ", ".join(unread),
                        ", ".join(list(SCHEMES[scheme]["options"]) + list(SCHEME_COMMON))))
+    _check_run_words(entry, where)
     _check_stabilization(entry.get("stabilization"), where + ".stabilization")
     _check_cells(entry, _strong(doc).get("domain"))
     _check_quadrature(entry)
@@ -651,6 +810,7 @@ def _check_entry(doc: Dict[str, Any], entry: Dict[str, Any], family: Optional[st
         if sub.get("time_integration") is not None:
             _word("time_integration", sub["time_integration"], here + ".time_integration")
         _check_stabilization(sub.get("stabilization"), here + ".stabilization")
+        _check_redistancing_words(sub, here)
         _check_lagged_coefficients(doc, sub, here)
         if sub.get("dispersion") is not None:
             _check_dispersion(doc, sub["dispersion"], family, here + ".dispersion")
@@ -699,6 +859,7 @@ def check(doc: Dict[str, Any]) -> None:
         found = families_of(doc)
         family = found[0] if len(found) == 1 else None
     _check_boundary_kinds(_strong(doc))
+    _check_porosity_face(doc)
     seen: Dict[str, str] = {}
     for name, entry in (_strong(doc).get("coefficients") or {}).items():
         if isinstance(entry, dict) and entry.get("role") is not None:

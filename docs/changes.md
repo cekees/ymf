@@ -7,6 +7,38 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-20: the porosity convention of a Dirichlet face term (C18).** Proteus's pressure Dirichlet face term is `n (p_bc − p)`
+  without the porosity, where the porous spec's `θ ∇p` implies `θ n (p_bc − p)`. A condition now states `porosity_face: omitted |
+  included`; unstated is `omitted`, the convention of Proteus and of the engine's `vms_faces.h`. `split_problem` writes the word on
+  every Dirichlet condition of a sub-problem that uses the porosity (`dambreak_porous.ymf`), nothing on a model without one. 5 new tests
+  in `tests/test_porosity_face.py`.
+
+- **2026-12-20: the two RDLS words (C18).** A sub-problem takes `interface_dirichlet` (Proteus's `freezeLevelSet = 0`: the weak
+  Dirichlet reaction `S (factor/h_phi) D(εr, φs)(φs − φ)` holding the level set to its start value on the interface band, `S` the
+  driver's per-solve switch) and `elliptic_redistancing` (`ELLIPTIC_REDISTANCING` 1, 2, 3: `nonlinear_potential`,
+  `linear_reconstruction`, `nonlinear_reconstruction`, with the potential, the penalty `α`, the background dissipation and the
+  reconstruction the driver supplies). Each is recorded by `split_problem` as plain data beside `pin` and `background_diffusion`,
+  checked on load (words, ranges) and when split (the fields read, the unknown solved). The ADR form is untouched: `split_problem` of
+  all 18 split discretizations of the fixtures hashes the same before and after (so with `freezeLevelSet = 1` and
+  `ELLIPTIC_REDISTANCING = 0`, the words absent, `rdls_proteus` is today's byte for byte); 21 new tests in
+  `tests/test_rdls_words.py`. The UFL emitter does not read them (a sub-problem's form is the eikonal one).
+
+- **2026-12-20: boundary values in x, y, z and t, and a series in the UFL (C5 R2).** Checked what the readers accept: a
+  Dirichlet, Neumann or Robin `formula` in `x y z t` (scalar or vector) already reached `adr_problem`, `split_problem` and the
+  UFL emitter; now locked by `tests/test_boundary_values_x_t.py` and stated in problem-specification.md ("What a boundary value
+  may depend on"). The one gap was a tabulated `series`, which the UFL emitter refused ("data a driver interpolates"): it is read as
+  the piecewise-linear function of `t` it is (`ymf.symbolic.ufl.series_expression`: linear between samples, end values held), for
+  Dirichlet and Neumann data of the whole discretization and of a sub-problem, with the numpy code for the driver. A series on a
+  vector unknown is refused by name (one condition per component), as before. No existing form changes.
+
+- **2026-12-20: run control (C5 R1, for `pro run SPEC.ymf`).** A discretization entry takes `run:` (`hot_start`,
+  `hot_start_time`, `hot_start_mode`, `state`, `wall_limit`, `archive_all_steps`, `petsc_file`, `partition_type`),
+  `step_control` takes `dt_init` and `dt_fixed`, and `solver` takes `nonlinear_atol` and `nonlinear_rtol`
+  (`max_iterations` was there). Each key is one proteus option (problem-specification.md, "Run control"; the table is
+  `ymf.vocabulary.RUN_KEYS`), checked on load with refusals by name. `run` is left out of an output's key; the other words
+  change what is computed and are in it. No existing spec changes: hashes of every fixture's outputs are unchanged
+  (full suite 1365 passed, 2 skipped before; 1384 passed, 2 skipped after, 19 new tests in `tests/test_run_block.py`).
+
 - **2026-12-18: N1curl order 0 in the UFL (C53 close-out, d).** `forms()` reads `curl(curl(u)) + u = f` with a tangential
   Dirichlet condition (strong or weak symmetric Nitsche) in the lowest-order Nedelec space, the four specs of Proteus's
   `HcurlProblem` (copied into `tests/fixtures/ufl/hcurl_curl_curl_*.ymf`, built in pure UFL by `tests/test_ufl.py`). dolfinx 0.11

@@ -342,6 +342,21 @@ def _print(e, s: _Scope):
     raise UFLRefusal("%s: %s has no UFL spelling here" % (e, type(e).__name__))
 
 
+def series_expression(series, where: str):
+    """A tabulated series ``[[t, value], ...]`` as the sympy expression of ``t`` it is: linear between samples, the end
+    value held outside the range (ymf.symbolic.problem._series states the same reading), so that UFL gets a piecewise
+    linear function of time like any other formula in ``t``."""
+    t = sympy.Symbol("t", real=True)
+    pairs = [(sympy.Float(a), sympy.Float(b)) for a, b in series]
+    if len(pairs) < 2 or any(q[0] <= p[0] for p, q in zip(pairs, pairs[1:])):
+        raise SymbolicError("%s: a series is at least two samples with increasing times" % where)
+    pieces = [(pairs[0][1], t <= pairs[0][0])]
+    for (t0, v0), (t1, v1) in zip(pairs, pairs[1:]):
+        pieces.append((v0 + (v1 - v0) * (t - t0) / (t1 - t0), t <= t1))
+    pieces.append((pairs[-1][1], sympy.true))
+    return sympy.Piecewise(*pieces)
+
+
 def _condition(c, s: _Scope):
     if isinstance(c, sympy.And):
         out = _condition(c.args[0], s)
@@ -625,6 +640,12 @@ def _subproblem(doc: Dict[str, Any], entry: Optional[Dict[str, Any]], name: str)
     data = split_problem(doc, entry["name"])
     for sub in data["subproblems"]:
         if sub["name"] == name:
+            for word in ("interface_dirichlet", "elliptic_redistancing"):
+                if sub.get(word):
+                    raise UFLRefusal("sub-problem %s states %s (proteus's RDLS %s): its form is the solver's kernel, not "
+                                     "the eikonal row UFL would emit" % (name, word, {
+                                         "interface_dirichlet": "freezeLevelSet = 0",
+                                         "elliptic_redistancing": "ELLIPTIC_REDISTANCING"}[word]))
             sub["_data"] = data
             return sub
     raise UFLRefusal("no sub-problem named %r (have %s)" % (name, ", ".join(s["name"] for s in data["subproblems"])))
@@ -1211,9 +1232,6 @@ def _whole_conditions(doc, strong, sp, ranks, dim) -> List[Dict[str, Any]]:
             raise SymbolicError("boundary condition: no boundary region named %r" % bc["region"])
         selector = _selector(regions[bc["region"]], domain, sp)
         axis = AXES.get(bc.get("component"))
-        if bc.get("series") is not None:
-            raise UFLRefusal("boundary condition on %s: a tabulated series is data a driver interpolates, not a "
-                             "UFL expression" % bc["region"])
         item = {"kind": bc["type"], "region": bc["region"], "selector": selector, "unknown": name,
                 "imposed": bc.get("imposed"), "penalty": bc.get("penalty"), "form": bc.get("form")}
         if bc["type"] == "robin":
@@ -1229,6 +1247,11 @@ def _whole_conditions(doc, strong, sp, ranks, dim) -> List[Dict[str, Any]]:
             continue
         if bc.get("formula") is not None:
             value = parse_expression(bc["formula"], sp)
+        elif bc.get("series") is not None:
+            if ranks[name] == 1 and axis is None:
+                raise SymbolicError("boundary condition on %s: %s is a vector, and a series is one number per time; "
+                                    "give one condition per component" % (bc["region"], name))
+            value = series_expression(bc["series"], "boundary condition on %s" % bc["region"])
         elif bc.get("value") is not None:
             value = _number(bc["value"])
             if ranks[name] == 1 and axis is None:
@@ -1265,9 +1288,6 @@ def _sub_conditions(sub, P) -> List[Dict[str, Any]]:
             raise UFLRefusal("%s, boundary condition %s: a condition on the sign of a level set (a phase indicator no "
                              "sub-problem carries) is not a value UFL can impose" % (where, here))
         _check_emittable(bc, here)
-        if bc.get("series") is not None:
-            raise UFLRefusal("%s, boundary condition %s: a tabulated series is data a driver interpolates, not a "
-                             "UFL expression" % (where, here))
         name = bc.get("carried_by") or bc["variable"]
         if name not in P.ranks:
             raise SymbolicError("%s, boundary condition %s: %s is not an unknown of the sub-problem" % (where, here, name))
@@ -1281,6 +1301,11 @@ def _sub_conditions(sub, P) -> List[Dict[str, Any]]:
             continue
         comps = list(bc["components"])
         value = bc.get("value")
+        if value is None and bc.get("series") is not None:
+            expr = series_expression(bc["series"], "%s, boundary condition %s" % (where, here))
+            item["values"] = {c: expr for c in comps}
+            items.append(item)
+            continue
         if value is None:
             raise SymbolicError("%s, boundary condition %s: give value or formula" % (where, here))
         if isinstance(value, dict):

@@ -179,9 +179,29 @@ SolverConfig = Map(
         # written; an option that takes none is given "".
         Optional("petsc_options"): MapPattern(Str(), Str()),
         Optional("tolerance"): Float(),
+        # the nonlinear iteration's own stopping words (proteus n-module nl_atol_res, tolFac; max_iterations is
+        # maxNonlinearIts): checked on load in ymf.vocabulary
+        Optional("nonlinear_atol"): Float(),
+        Optional("nonlinear_rtol"): Float(),
         Optional("max_iterations"): Int(),
     }
 )
+
+# How a run is made, not what is solved (C5 R1; ymf.vocabulary.RUN_KEYS says each key's proteus option): restart,
+# wall-clock budget, archiving, a PETSc options file, the mesh partition. Absent keys are today's behaviour. The block
+# is left out of an output's key (ymf.closure.input_slice): the same problem restarted or run on a partition is the
+# same input. The time-step words (dt_init, dt_fixed) are step_control's and the nonlinear stopping words the solver's,
+# where they change the result and so the key.
+RunDef = Map({
+    Optional("hot_start"): Bool(),
+    Optional("hot_start_time"): Float(),
+    Optional("hot_start_mode"): Str(),
+    Optional("state"): Str(),
+    Optional("wall_limit"): Str(),
+    Optional("archive_all_steps"): Bool(),
+    Optional("petsc_file"): Str(),
+    Optional("partition_type"): Str(),
+})
 
 # No from_weak_form here. An analytical solution solves the strong form;
 # the weak formulation is the business of theory and numerics. (Non-classical
@@ -261,6 +281,17 @@ SubproblemDef = Map({
     # dofs held at their starting value: those of `unknown` whose starting value is within `within` (an expression of
     # the sub-problem's binds) of zero: proteus's RDLS interface pin. A constraint on dofs, not a term of the weak form.
     Optional("pin"): Map({"unknown": Str(), "within": Str(), Optional("to"): Enum(["start_value"])}),
+    # proteus's RDLS freezeLevelSet = 0 (C18): a weak Dirichlet term pinning `unknown` to the field `reference` read at the
+    # start of the solve, on the interface band of the regularized Dirac of width `width`; the driver switches it per solve
+    # (ymf.symbolic.split._interface_dirichlet). Unstated: no term, as before.
+    Optional("interface_dirichlet"): Map({
+        "reference": Str(), "width": Str(), Optional("unknown"): Str(), Optional("factor"): Float(),
+        Optional("active"): Str()}),
+    # proteus's RDLS ELLIPTIC_REDISTANCING 1, 2, 3 (C18): the eikonal row replaced by an elliptic one (ymf.vocabulary
+    # ELLIPTIC_MODES; ymf.symbolic.split._elliptic_redistancing). Unstated: the eikonal row, as before.
+    Optional("elliptic_redistancing"): Map({
+        "mode": Str(), "of": Str(), "width": Str(), Optional("potential"): Str(), Optional("penalty"): Str(),
+        Optional("background_dissipation"): Float(), Optional("reference"): Str()}),
     Optional("spin_up"): Bool(),
     # what it does, a word of ymf.vocabulary.ROLES for the model's family;
     # read from the structure above and written by closure, so a stated
@@ -317,7 +348,12 @@ DiscretizationEntry = Map(
             Optional("type"): Str(),
             Optional("cfl"): Float(),
             Optional("step_exact"): Bool(),
+            # the first step and, with `fixed`, the step (proteus dt_init, dt_fixed)
+            Optional("dt_init"): Float(),
+            Optional("dt_fixed"): Float(),
         }),
+        # how a run is made (restart, wall limit, archiving, PETSc file, partition): RunDef
+        Optional("run"): RunDef,
         Optional("flux_method"): Str(),
         Optional("numerical_flux"): Str(),
         Optional("discretization_details"): Str(),
@@ -455,6 +491,9 @@ _CONDITION_FIELDS = {
     # (ymf.boundaries); checked on load against the condition's type
     Optional("penalty"): Float(),
     Optional("form"): Enum(["symmetric", "nonsymmetric", "incomplete"]),
+    # the porosity weight of the face term of a Dirichlet condition in a model with a porosity coefficient:
+    # omitted (proteus's n (p_bc - p); the default) or included (theta n (p_bc - p)); ymf.boundaries.POROSITY_FACE
+    Optional("porosity_face"): Str(),
     Optional("expanded_from"): Map({Optional("type"): Str(), Optional("set"): Str()}),
     Optional("value"): Float(),
     # A value that varies along the boundary or in time: an expression
