@@ -627,6 +627,18 @@ def _check_boundary_kinds(strong: Dict[str, Any]) -> None:
                 raise VocabularyError(str(exc)) from None
 
 
+def _check_porosity_face(doc: Dict[str, Any]) -> None:
+    """A condition states ``porosity_face`` only in a model that has a porosity (a coefficient with role porosity)."""
+    strong = _strong(doc)
+    conditions = [("boundary_conditions[%d]" % i, bc) for i, bc in enumerate(strong.get("boundary_conditions") or [])]
+    for name, members in (strong.get("condition_sets") or {}).items():
+        conditions += [("condition_sets.%s[%d]" % (name, i), bc) for i, bc in enumerate(members or [])]
+    stated = [label for label, bc in conditions if isinstance(bc, dict) and bc.get("porosity_face") is not None]
+    if stated and "porosity" not in coefficient_roles(doc):
+        raise VocabularyError("model.strong_form.%s: porosity_face weights a face term by the porosity, and the model has no "
+                              "coefficient with role porosity" % stated[0])
+
+
 def _check_dispersion(doc: Dict[str, Any], block: Any, family: Optional[str], where: str) -> None:
     from ymf.dispersion import DispersionError, check as check_dispersion
     try:
@@ -847,6 +859,7 @@ def check(doc: Dict[str, Any]) -> None:
         found = families_of(doc)
         family = found[0] if len(found) == 1 else None
     _check_boundary_kinds(_strong(doc))
+    _check_porosity_face(doc)
     seen: Dict[str, str] = {}
     for name, entry in (_strong(doc).get("coefficients") or {}).items():
         if isinstance(entry, dict) and entry.get("role") is not None:

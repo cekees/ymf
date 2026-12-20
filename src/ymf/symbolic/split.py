@@ -551,6 +551,12 @@ def split_problem(doc: Dict[str, Any], discretization: str) -> Dict[str, Any]:
         record["boundary_conditions"] = _conditions(strong, own, carried, space, dim,
                                                     lower, upper, where, indicators,
                                                     order=[s["name"] for s in subproblems], me=sub["name"])
+        if "porosity" in record.get("coefficient_roles", {}):
+            # the face weight of a Dirichlet condition of a sub-problem that carries the porosity is stated, not left to
+            # the solver: omitted (proteus's n (p_bc - p)) unless the spec says included (ymf.boundaries.POROSITY_FACE)
+            for entry_bc in record["boundary_conditions"]:
+                if entry_bc.get("type") == "dirichlet":
+                    entry_bc.setdefault("porosity_face", "omitted")
         out_subs.append(record)
 
     initial = {}
@@ -637,7 +643,7 @@ def _conditions(strong, own, carried, space, dim, lower, upper, where,
         _restrict(entry, bc, claimed, space, where)
         if target != variable:
             entry["carried_by"] = target
-        for key in ("component", "only", "imposed", "expanded_from"):
+        for key in ("component", "only", "imposed", "expanded_from", "porosity_face"):
             if bc.get(key) is not None:
                 entry[key] = bc[key]
         _kind(entry, bc)

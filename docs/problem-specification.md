@@ -1176,6 +1176,14 @@ in `θ`. Checked on load: the name is a coefficient of the model; no `of` or `ca
 unknown (`depends_on`) is a function of the state and is refused. A sub-problem that does not say it keeps the coefficient's
 formula (the NCLS equation carries no porosity at all).
 
+**The porosity convention of a Dirichlet face term.** With a porosity `θ` the momentum equation `θ ∇p` integrates by parts to
+`θ p n` on the boundary, so the consistent face term of a pressure condition would be `θ n (p_bc − p)`. Proteus's RANS2P (and the
+engine's kernels, whose `vms_faces.h` divides by `θ` to match) use `n (p_bc − p)`, without `θ`. A Dirichlet condition may state which:
+`porosity_face: omitted` (the default, Proteus's convention) or `included` (`θ n (p_bc − p)`); `ymf.boundaries.POROSITY_FACE` holds the
+words. It is refused on a model with no coefficient of `role: porosity`, and on a condition that imposes no value. `split_problem` gives
+every Dirichlet condition of a sub-problem that uses the porosity its `porosity_face` (the default written out), so a generator reads the
+convention from the spec and does not choose it by the model's name; a model without porosity is unchanged.
+
 **An exact cut-cell sign.** `regularize: {sign: {by: exact_cut_cells}}` (or `heaviside`; the entry's and a sub-problem's,
 as the smoothed words) states Proteus's `useExact` redistancing and mass correction: `heaviside(a)` and `sign(a)` of a field
 `a` the sub-problem reads are integrated exactly over each element the zero set of `a` cuts (equivalent polynomials, on the

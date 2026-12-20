@@ -7,6 +7,12 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-20: the porosity convention of a Dirichlet face term (C18).** Proteus's pressure Dirichlet face term is `n (p_bc − p)`
+  without the porosity, where the porous spec's `θ ∇p` implies `θ n (p_bc − p)`. A condition now states `porosity_face: omitted |
+  included`; unstated is `omitted`, the convention of Proteus and of the engine's `vms_faces.h`. `split_problem` writes the word on
+  every Dirichlet condition of a sub-problem that uses the porosity (`dambreak_porous.ymf`), nothing on a model without one. 5 new tests
+  in `tests/test_porosity_face.py`.
+
 - **2026-12-20: the two RDLS words (C18).** A sub-problem takes `interface_dirichlet` (Proteus's `freezeLevelSet = 0`: the weak
   Dirichlet reaction `S (factor/h_phi) D(εr, φs)(φs − φ)` holding the level set to its start value on the interface band, `S` the
   driver's per-solve switch) and `elliptic_redistancing` (`ELLIPTIC_REDISTANCING` 1, 2, 3: `nonlinear_potential`,

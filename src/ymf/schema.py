@@ -491,6 +491,9 @@ _CONDITION_FIELDS = {
     # (ymf.boundaries); checked on load against the condition's type
     Optional("penalty"): Float(),
     Optional("form"): Enum(["symmetric", "nonsymmetric", "incomplete"]),
+    # the porosity weight of the face term of a Dirichlet condition in a model with a porosity coefficient:
+    # omitted (proteus's n (p_bc - p); the default) or included (theta n (p_bc - p)); ymf.boundaries.POROSITY_FACE
+    Optional("porosity_face"): Str(),
     Optional("expanded_from"): Map({Optional("type"): Str(), Optional("set"): Str()}),
     Optional("value"): Float(),
     # A value that varies along the boundary or in time: an expression
