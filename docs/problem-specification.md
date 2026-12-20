@@ -634,6 +634,52 @@ copied verbatim. `parun <stem>_<digest>_so.py` runs them, and its solution
 is bitwise the archived one. They are a way to read exactly what was
 solved, or to start a hand-written Proteus model from it.
 
+### Run control: the `run` block, `step_control` and the solver's words
+
+How a run is made (as against what is solved) is stated on a discretization entry. Every key is optional; unstated is
+today's behaviour. The words that change what is computed sit with the block they extend, so that they are in the
+output's key; the `run` block is left out of the key (the same problem restarted, or run on another partition, is the
+same input).
+
+```yaml
+    - name: "P1_linear"
+      step_control: {type: fixed, dt_init: 1.0e-4, dt_fixed: 1.0e-3}
+      solver: {nonlinear_atol: 1.0e-8, nonlinear_rtol: 1.0e-6, max_iterations: 20}   # or per sub-problem
+      run:
+        hot_start: true
+        hot_start_time: 2.5
+        hot_start_mode: continue
+        state: out/dambreak           # the archive to start from
+        wall_limit: "11:30:00"
+        archive_all_steps: true
+        petsc_file: petsc.options
+        partition_type: node
+```
+
+Each key is one proteus option (`ymf.vocabulary.RUN_KEYS` holds this table):
+
+| key | takes | proteus |
+|---|---|---|
+| `run.hot_start` | bool | `pro run -H` / `--hot-start` (`opts.hotStart`) |
+| `run.hot_start_time` | number >= 0 | `-t` / `--hot-start-time` (`opts.hotStartTime`) |
+| `run.hot_start_mode` | `continue`, `restart` | `--hot-start-mode` (`opts.hotStartMode`) |
+| `run.state` | path | the archive `-H` reads: the run's own archive (named like the run, in `-D`); a dispatcher places or links this one there |
+| `run.wall_limit` | `HH:MM:SS`, `D-HH:MM:SS` or `scheduler` | `--wall-limit` (`opts.wallLimit`) |
+| `run.archive_all_steps` | bool | TwoPhaseFlow `outputStepping.archiveAllSteps` (`so.archiveFlag = EVERY_SEQUENCE_STEP`) |
+| `run.petsc_file` | path | `-O` / `--petsc-file` |
+| `run.partition_type` | `node`, `element` | n-module `parallelPartitioningType` (`MeshParallelPartitioningTypes`) |
+| `step_control.dt_init` | number > 0 | `outputStepping.dt_init` (`so.tnList[1]`) |
+| `step_control.dt_fixed` | number > 0 | `outputStepping.dt_fixed` (`so.dt_system_fixed`) |
+| `solver.nonlinear_atol` | number > 0 | n-module `nl_atol_res` |
+| `solver.nonlinear_rtol` | number > 0 | n-module `tolFac` |
+| `solver.max_iterations` | integer >= 1 | n-module `maxNonlinearIts` (already read) |
+
+Refused on load, by name: a `hot_start_mode` or `partition_type` that is not a word above; `state`, `hot_start_time` or
+`hot_start_mode` without `hot_start: true`; a `wall_limit` that is not `HH:MM:SS` (minutes and seconds below 60); an
+empty `state` or `petsc_file`; a time step or tolerance of 0 or less; `dt_fixed` with `step_control.type: min_cfl` or
+with `cfl`. `solver.tolerance` is unchanged (ymf_run's Newton tolerance); the `nonlinear_*` words are the proteus
+nonlinear tolerances (`nl_atol_res`, `tolFac`). The `solver` words may also be stated per sub-problem.
+
 ## The domain
 
 `model.strong_form.domain` is the region the model is posed on. It is

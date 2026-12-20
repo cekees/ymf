@@ -178,7 +178,8 @@ def input_slice(doc: Dict[str, Any], discretization: str,
         "model": {k: v for k, v in doc["model"].items() if k != "weak_forms"},
         "weak_form": used_weak_form(doc, entry),
         "analytical": paths.get("analytical") or [],
-        "discretization": realize(entry, realization),
+        # how a run is made is not part of what it computes (schema.RunDef)
+        "discretization": {k: v for k, v in realize(entry, realization).items() if k != "run"},
         "realization": realization,
     })
 

@@ -179,9 +179,29 @@ SolverConfig = Map(
         # written; an option that takes none is given "".
         Optional("petsc_options"): MapPattern(Str(), Str()),
         Optional("tolerance"): Float(),
+        # the nonlinear iteration's own stopping words (proteus n-module nl_atol_res, tolFac; max_iterations is
+        # maxNonlinearIts): checked on load in ymf.vocabulary
+        Optional("nonlinear_atol"): Float(),
+        Optional("nonlinear_rtol"): Float(),
         Optional("max_iterations"): Int(),
     }
 )
+
+# How a run is made, not what is solved (C5 R1; ymf.vocabulary.RUN_KEYS says each key's proteus option): restart,
+# wall-clock budget, archiving, a PETSc options file, the mesh partition. Absent keys are today's behaviour. The block
+# is left out of an output's key (ymf.closure.input_slice): the same problem restarted or run on a partition is the
+# same input. The time-step words (dt_init, dt_fixed) are step_control's and the nonlinear stopping words the solver's,
+# where they change the result and so the key.
+RunDef = Map({
+    Optional("hot_start"): Bool(),
+    Optional("hot_start_time"): Float(),
+    Optional("hot_start_mode"): Str(),
+    Optional("state"): Str(),
+    Optional("wall_limit"): Str(),
+    Optional("archive_all_steps"): Bool(),
+    Optional("petsc_file"): Str(),
+    Optional("partition_type"): Str(),
+})
 
 # No from_weak_form here. An analytical solution solves the strong form;
 # the weak formulation is the business of theory and numerics. (Non-classical
@@ -317,7 +337,12 @@ DiscretizationEntry = Map(
             Optional("type"): Str(),
             Optional("cfl"): Float(),
             Optional("step_exact"): Bool(),
+            # the first step and, with `fixed`, the step (proteus dt_init, dt_fixed)
+            Optional("dt_init"): Float(),
+            Optional("dt_fixed"): Float(),
         }),
+        # how a run is made (restart, wall limit, archiving, PETSc file, partition): RunDef
+        Optional("run"): RunDef,
         Optional("flux_method"): Str(),
         Optional("numerical_flux"): Str(),
         Optional("discretization_details"): Str(),
