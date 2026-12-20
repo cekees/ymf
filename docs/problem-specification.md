@@ -305,6 +305,15 @@ hydrograph; under `dirichlet` a stage hydrograph, a gauge reading against
 time, or a measured inlet temperature. A series is one number per time, so
 it is refused on a vector unknown: give one condition per component.
 
+**What a boundary value may depend on.** A `formula` is an expression in `x`, `y`, `z`, `t`, the model's coefficients
+(resolved to numbers or to their own formulas of the coordinates and time) and the functions of the notation; for a vector
+unknown, `(a, b)`. It may not name an unknown (refused: "depends on the unknowns"). The same words reach every reader of a
+spec: `adr_problem` and `split_problem` give the value as numpy code in `x y z t`, and the UFL emitter (`ymf.symbolic.ufl`)
+gives it as a UFL expression of `SpatialCoordinate` and the time `Constant` the driver sets each step, for Dirichlet, Neumann
+and Robin data alike. A `series` is the one piece of data that is a function of `t`; the UFL emitter reads it as the
+piecewise-linear expression it is (end values held), and the two other readers pass it on as data (`series`) as before.
+Tests: `tests/test_boundary_values_x_t.py`.
+
 **`weak_forms`**: each has a `label`, `provenance`, a `derivation`, the
 trial and test `solution_spaces`, and the `bilinear` and `linear` forms.
 Optional notes record inf-sup stability, existence, uniqueness and

@@ -7,6 +7,14 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-20: boundary values in x, y, z and t, and a series in the UFL (C5 R2).** Checked what the readers accept: a
+  Dirichlet, Neumann or Robin `formula` in `x y z t` (scalar or vector) already reached `adr_problem`, `split_problem` and the
+  UFL emitter; now locked by `tests/test_boundary_values_x_t.py` and stated in problem-specification.md ("What a boundary value
+  may depend on"). The one gap was a tabulated `series`, which the UFL emitter refused ("data a driver interpolates"): it is read as
+  the piecewise-linear function of `t` it is (`ymf.symbolic.ufl.series_expression`: linear between samples, end values held), for
+  Dirichlet and Neumann data of the whole discretization and of a sub-problem, with the numpy code for the driver. A series on a
+  vector unknown is refused by name (one condition per component), as before. No existing form changes.
+
 - **2026-12-20: run control (C5 R1, for `pro run SPEC.ymf`).** A discretization entry takes `run:` (`hot_start`,
   `hot_start_time`, `hot_start_mode`, `state`, `wall_limit`, `archive_all_steps`, `petsc_file`, `partition_type`),
   `step_control` takes `dt_init` and `dt_fixed`, and `solver` takes `nonlinear_atol` and `nonlinear_rtol`
