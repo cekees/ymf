@@ -7,6 +7,14 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-20: run control (C5 R1, for `pro run SPEC.ymf`).** A discretization entry takes `run:` (`hot_start`,
+  `hot_start_time`, `hot_start_mode`, `state`, `wall_limit`, `archive_all_steps`, `petsc_file`, `partition_type`),
+  `step_control` takes `dt_init` and `dt_fixed`, and `solver` takes `nonlinear_atol` and `nonlinear_rtol`
+  (`max_iterations` was there). Each key is one proteus option (problem-specification.md, "Run control"; the table is
+  `ymf.vocabulary.RUN_KEYS`), checked on load with refusals by name. `run` is left out of an output's key; the other words
+  change what is computed and are in it. No existing spec changes: hashes of every fixture's outputs are unchanged
+  (full suite 1365 passed, 2 skipped before; 1384 passed, 2 skipped after, 19 new tests in `tests/test_run_block.py`).
+
 - **2026-12-18: N1curl order 0 in the UFL (C53 close-out, d).** `forms()` reads `curl(curl(u)) + u = f` with a tangential
   Dirichlet condition (strong or weak symmetric Nitsche) in the lowest-order Nedelec space, the four specs of Proteus's
   `HcurlProblem` (copied into `tests/fixtures/ufl/hcurl_curl_curl_*.ymf`, built in pure UFL by `tests/test_ufl.py`). dolfinx 0.11
