@@ -640,6 +640,12 @@ def _subproblem(doc: Dict[str, Any], entry: Optional[Dict[str, Any]], name: str)
     data = split_problem(doc, entry["name"])
     for sub in data["subproblems"]:
         if sub["name"] == name:
+            for word in ("interface_dirichlet", "elliptic_redistancing"):
+                if sub.get(word):
+                    raise UFLRefusal("sub-problem %s states %s (proteus's RDLS %s): its form is the solver's kernel, not "
+                                     "the eikonal row UFL would emit" % (name, word, {
+                                         "interface_dirichlet": "freezeLevelSet = 0",
+                                         "elliptic_redistancing": "ELLIPTIC_REDISTANCING"}[word]))
             sub["_data"] = data
             return sub
     raise UFLRefusal("no sub-problem named %r (have %s)" % (name, ", ".join(s["name"] for s in data["subproblems"])))

@@ -7,6 +7,16 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-20: the two RDLS words (C18).** A sub-problem takes `interface_dirichlet` (Proteus's `freezeLevelSet = 0`: the weak
+  Dirichlet reaction `S (factor/h_phi) D(εr, φs)(φs − φ)` holding the level set to its start value on the interface band, `S` the
+  driver's per-solve switch) and `elliptic_redistancing` (`ELLIPTIC_REDISTANCING` 1, 2, 3: `nonlinear_potential`,
+  `linear_reconstruction`, `nonlinear_reconstruction`, with the potential, the penalty `α`, the background dissipation and the
+  reconstruction the driver supplies). Each is recorded by `split_problem` as plain data beside `pin` and `background_diffusion`,
+  checked on load (words, ranges) and when split (the fields read, the unknown solved). The ADR form is untouched: `split_problem` of
+  all 18 split discretizations of the fixtures hashes the same before and after (so with `freezeLevelSet = 1` and
+  `ELLIPTIC_REDISTANCING = 0`, the words absent, `rdls_proteus` is today's byte for byte); 21 new tests in
+  `tests/test_rdls_words.py`. The UFL emitter does not read them (a sub-problem's form is the eikonal one).
+
 - **2026-12-20: boundary values in x, y, z and t, and a series in the UFL (C5 R2).** Checked what the readers accept: a
   Dirichlet, Neumann or Robin `formula` in `x y z t` (scalar or vector) already reached `adr_problem`, `split_problem` and the
   UFL emitter; now locked by `tests/test_boundary_values_x_t.py` and stated in problem-specification.md ("What a boundary value
