@@ -7,6 +7,16 @@ rediscover why a thing is the way it is. Open gaps are in
 
 ## 2026-12
 
+- **2026-12-23: the legacy model library (C50 capture round).** `src/ymf/library/legacy/` holds 50 strong-form specs captured from
+  proteus's hand-written coefficient classes before those are retired: scalar ADR classes (linear and nonlinear VADR, Burgers,
+  level set, eikonal, Richards with Mualem-van Genuchten, Brooks-Corey and J-Leverett laws, groundwater transport) and the model
+  families (Navier-Stokes, Stokes-p, two-phase with VOF, moving mesh, k-epsilon, multiphase groundwater, heat transport; each with a
+  2D companion for the solve test). Every spec names its legacy class and commit in its header and is evaluated against the legacy
+  C routine in `proteus/test/capture`. `docs/legacy-model-families.md`, `legacy-numerical-flux-formulas.md` and
+  `legacy-stabilization-formulas.md` record the equations of what has no spec yet, and the ymf gaps (interior flux words, DG
+  diffusion, shock-capturing words, a gradient-dependent coefficient). `tests/test_library_legacy.py` checks that every spec reads
+  and classifies. The specs ship as package data.
+
 - **2026-12-20: the porosity convention of a Dirichlet face term (C18).** Proteus's pressure Dirichlet face term is `n (p_bc − p)`
   without the porosity, where the porous spec's `θ ∇p` implies `θ n (p_bc − p)`. A condition now states `porosity_face: omitted |
   included`; unstated is `omitted`, the convention of Proteus and of the engine's `vms_faces.h`. `split_problem` writes the word on

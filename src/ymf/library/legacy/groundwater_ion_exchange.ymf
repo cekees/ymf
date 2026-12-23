@@ -1,0 +1,46 @@
+# Captured from the legacy class proteus.TransportCoefficients.GroundwaterBryantDawsonIonExCoefficients, commit f2cec7b6.
+# C routine: groundwaterBryantDawsonIonExEvaluateFC (transportCoefficients.c).
+#
+# Competitive ion exchange of a metal M and a proton H (Bryant, Dawson et al.) in a given Darcy velocity v (a field of the caller):
+# sorbed concentrations Zm, Zh from a competitive Langmuir isotherm (K_m, K_h, total exchange capacity Ztot), acidity
+# Ca = C_h − Kw/(C_h + 1e-12) (the legacy regularization eps = 1e-12 in the hydroxyl concentration), Scheidegger dispersion:
+#   ∂(ω (M + Zm))/∂t + ∇·(v M) − ∇·(D_M ∇M) = 0
+#   ∂(ω (Ca + Zh))/∂t + ∇·(v Ca) − ∇·(D_H ∇Ca) = 0
+# with Zm = Km M Ztot/(1 + Km M + Kh H), Zh = Kh H Ztot/(1 + Km M + Kh H) (spelled out in the mass terms: ymf's solver form
+# cannot take the rate of a coefficient that is a bare function of the state). The proton equation is written in the acidity Ca, the
+# legacy nonlinear potential of H. As in groundwater_dispersion, D is exact for v ≠ 0.
+# Finding: the legacy hand-coded derivative of Ca is 1 + Kw/(H² + eps), not the derivative 1 + Kw/(H + eps)² of its own value: they differ
+# by a relative eps/H² in dphi, df and dm. The spec has the exact derivative, so the pointwise test samples H ≥ 0.5 where the legacy
+# value agrees to 4e-12 (and the second test measures the mismatch at small H).
+model:
+  name: "Groundwater competitive ion exchange (metal and proton)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion, reaction]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [M, H]
+    equation_formulation: "advection-dispersion with competitive sorption"
+    equations:
+      - "∂(ω (M + Km M Ztot/(1 + Km M + Kh H)))/∂t + ∇·(v M) − ∇·((ω dm + αT norm(v)) ∇M + ((αL − αT)/norm(v)) v (v·∇M)) = 0  in Ω"
+      - "∂(ω (H − Kw/(H + ε) + Kh H Ztot/(1 + Km M + Kh H)))/∂t + ∇·(v Ca) − ∇·((ω dh + αT norm(v)) ∇Ca + ((αL − αT)/norm(v)) v (v·∇Ca)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ω: 0.3
+      αL: 1.0
+      αT: 0.2
+      dm: 1.3e-9
+      dh: 1.3e-9
+      Km: 1.0
+      Kh: 1.0
+      Kw: 1.0
+      Ztot: 100.0
+      ε: 1.0e-12
+      vx: 1.0
+      vy: 0.5
+      vz: 0.25
+      v: {formula: "(vx, vy, vz)"}
+      Ca: {formula: "H - Kw/(H + ε)"}

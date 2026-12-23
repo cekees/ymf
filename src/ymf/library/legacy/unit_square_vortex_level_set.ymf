@@ -1,0 +1,22 @@
+# legacy class: proteus.TransportCoefficients.UnitSquareVortexLevelSet (commit f2cec7b6)
+# C routine: unitSquareVortexLevelSetEvaluate (transportCoefficients.c)
+# Hamilton-Jacobi (non-conservative) level-set advection by the time-reversing vortex of LeVeque:
+#   v = (cos(πt/8) sin(2πy) sin²(πx), -cos(πt/8) sin(2πx) sin²(πy), 0);  u_t + v·∇u = 0.
+# The legacy class writes the Hamiltonian H = v·∇u and zeros for f, df.
+model:
+  name: "Level-set advection by the unit-square vortex (Hamilton-Jacobi form)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "Hamilton-Jacobi level-set advection"
+    equations:
+      - "∂u/∂t + v·∇u = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1],  t ∈ (0, 8]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      v: {formula: "(cos(π t/8) sin(2π y) sin(π x)^2, −cos(π t/8) sin(2π x) sin(π y)^2, 0)"}

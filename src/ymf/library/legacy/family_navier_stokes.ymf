@@ -1,0 +1,30 @@
+# Incompressible Navier-Stokes, conservative momentum, kinematic form (the pressure is p/rho).
+# legacy class: proteus.TransportCoefficients.NavierStokes (nd=3 branch; family_navier_stokes_2d is the nd=2 branch)
+# legacy C routine: NavierStokes_3D_Evaluate (transportCoefficients.c), commit f2cec7b6
+# Components p, u, v, w. Legacy storage: mass f_0 = (u,v,w); momentum m_i = u_i, f_i = u_i (u,v,w), a_ii = nu I,
+# r_i = -g_i, H_i = (dp/dx_i)/rho. The pressure gradient is a Hamiltonian in the legacy class: compare with
+# hamiltonian_gradients=("p",).
+model:
+  name: "Incompressible Navier-Stokes (legacy NavierStokes, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [incompressible_flow, advection, diffusion, gravity]
+    assumptions: [newtonian, constant_density, isothermal]
+  strong_form:
+    provenance: human_specified
+    unknowns: [p, u, v, w]
+    equation_formulation: "incompressible Navier-Stokes, kinematic form"
+    equations:
+      - "∇·((u, v, w)) = 0  in Ω"
+      - "∂u/∂t + ∇·(u (u, v, w)) − ∇·(ν∇u) + ∂p/∂x/ρ − gx = 0  in Ω"
+      - "∂v/∂t + ∇·(v (u, v, w)) − ∇·(ν∇v) + ∂p/∂y/ρ − gy = 0  in Ω"
+      - "∂w/∂t + ∇·(w (u, v, w)) − ∇·(ν∇w) + ∂p/∂z/ρ − gz = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 998.2
+      ν: 1.004e-6
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8

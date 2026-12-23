@@ -1,0 +1,38 @@
+# Captured from the legacy class proteus.TransportCoefficients.SeepageBrezis, commit f2cec7b6.
+# C routine: seepageBrezis (transportCoefficients.c).
+#
+# Brezis-type seepage-face closure: a Heaviside of the pressure head switches mass, advection and diffusion on (saturated, ψ > −ε)
+# and off (to a floor δ), with Hs = (1 − δ) H_ε(ψ + ε) + δ and H_ε the legacy smoothedHeaviside of width ε (ε = epsFact × the element
+# diameter, a coefficient here; the same ε is the shift and the width; the mass term spells Hs out because ymf's solver form
+# reads a coefficient that is a bare function of the state as a known field, whose rate it cannot take):
+#   ∂(θS Hs)/∂t + ∇·(Ks g Hs) − ∇·(Ks Hs ∇ψ) = 0
+# H_ε is written with a clamp, s = min(max((ψ + ε)/ε, −1), 1),  H_ε = (1 + s + sin(π s)/π)/2, which is the legacy piecewise function
+# exactly (1 above ε, 0 below −ε, 1/2 at 0). The legacy class takes the density and compressibility arguments and ignores them
+# (no ρ, no β in mass or flux): the spec has none either. Per-material Ks and θS = θR + θSR are the caller's data.
+model:
+  name: "Seepage face (Brezis) closure of the Richards equation"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [ψ]
+    equation_formulation: "saturated-region switch by a smoothed Heaviside"
+    equations:
+      - "∂(θS ((1 − δ) (1 + min(max((ψ + ε)/ε, -1), 1) + sin(π min(max((ψ + ε)/ε, -1), 1))/π)/2 + δ))/∂t + ∇·(Ks Hs g) − ∇·(Ks Hs ∇ψ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8
+      g: {formula: "(gx, gy, gz)"}
+      Ks: 1.0
+      θS: 0.4
+      ε: 0.1
+      δ: 0.00001
+      sc: {formula: "min(max((ψ + ε)/ε, -1), 1)"}
+      Hε: {formula: "(1 + sc + sin(π sc)/π)/2"}
+      Hs: {formula: "(1 - δ) Hε + δ"}

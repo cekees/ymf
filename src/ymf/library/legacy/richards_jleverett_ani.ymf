@@ -1,0 +1,48 @@
+# Captured from the legacy class proteus.TransportCoefficients.ConservativeHeadRichardsJLeverettAni, commit f2cec7b6.
+# C routine: conservativeHeadRichardsJLeverettAni (transportCoefficients.c, via conservativeHeadRichardsJLeverettAniEvaluate).
+#
+# Anisotropic (diagonal conductivity tensor K = diag(kr0x, kr0y, kr0z), built from the axis vectors ex, ey, ez so a 2D
+# problem can override them) head-based Richards equation, power-law (Brooks-Corey form) saturation:
+#   ∂(ρ e^{βψ} φ Sw(ψ))/∂t + ∇·(ρ² k_r(ψ) K g) − ∇·(ρ k_r(ψ) K ∇ψ) = 0,  K = diag(kr0x, kr0y, kr0z)
+#   Se = (max(−ψ, ψD)/ψD)^(−ns),  Sw = Se (1 − Swirr − Snwr) + Swirr,  k_r = Se^nk
+# The legacy branch −ψ < ψD (Se = 1, Sw = 1 − Snwr, k_r = 1) is the max, so both branches are captured. The legacy routine assigns k_r
+# twice (the first, Se^((2 + 3ns)/ns), is overwritten by Se^nk): the spec has the one that is used. Unlike ConservativeHeadRichardsJLeverett
+# this routine has no conductivity regularization (no krreg) and its saturated branch is exactly Se = 1.
+model:
+  name: "Richards equation, head form, power-law saturation, diagonal anisotropic conductivity"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [ψ]
+    equation_formulation: "mass-conservative head-based Richards equation"
+    equations:
+      - "∂(ρ exp(β ψ) φ Sw)/∂t + ∇·(ρ² krw K·g) − ∇·(ρ krw K·∇ψ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 1.0
+      β: 0.0
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8
+      g: {formula: "(gx, gy, gz)"}
+      ex: {formula: "(1, 0, 0)"}
+      ey: {formula: "(0, 1, 0)"}
+      ez: {formula: "(0, 0, 1)"}
+      K: {formula: "kr0x ex⊗ex + kr0y ey⊗ey + kr0z ez⊗ez"}
+      φ: 0.4
+      ψD: 1.0
+      ns: 2.0
+      nk: 3.0
+      Swirr: 0.1
+      Snwr: 0.05
+      kr0x: 1.0
+      kr0y: 1.0
+      kr0z: 1.0
+      Se: {formula: "(max(-ψ, ψD)/ψD)^(-ns)"}
+      Sw: {formula: "Se (1 - Swirr - Snwr) + Swirr"}
+      krw: {formula: "Se^nk"}

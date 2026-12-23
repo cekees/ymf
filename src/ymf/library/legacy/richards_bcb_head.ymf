@@ -1,0 +1,40 @@
+# Captured from the legacy classes proteus.TransportCoefficients.ConservativeHeadRichardsBrooksCoreyBurdine and
+# ConservativeHeadRichardsBrooksCoreyBurdineHet, commit f2cec7b6.
+# C routines: conservativeHeadRichardsBrooksCoreyBurdineHomEvaluate and conservativeHeadRichardsBrooksCoreyBurdineHetEvaluate.
+#
+# Mass-conservative head-based Richards equation with the Brooks-Corey (saturation) and Burdine (conductivity) laws:
+#   ∂(ρ e^{βψ} θ(ψ))/∂t + ∇·(ρ² k_r(ψ) Ks g) − ∇·(ρ k_r(ψ) Ks ∇ψ) = 0
+#   s = (max(−ψ, pd)/pd)^(−λ),  θ = θR + (θS − θR) s,  k_r = s^((2 + 3λ)/λ)
+# The legacy code is saturated (θ = θS, k_r = 1) for −ψ < pd: max(−ψ, pd) states that branch exactly (s = 1, no derivative), so
+# both branches are captured. Heterogeneity (per point λ, pd, Ks, θR, θS) is the caller's data, scalar here. The Het class has no
+# compressibility (β = 0 there) and takes θS where the Hom class takes θS − θR.
+model:
+  name: "Richards equation, head form, Brooks-Corey-Burdine, slightly compressible"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [ψ]
+    equation_formulation: "mass-conservative head-based Richards equation"
+    equations:
+      - "∂(ρ exp(β ψ) θw)/∂t + ∇·(ρ² krw Ks g) − ∇·(ρ krw Ks ∇ψ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 1.0
+      β: 0.0
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8
+      g: {formula: "(gx, gy, gz)"}
+      Ks: 1.0
+      θR: 0.1
+      θS: 0.4
+      λ: 1.5
+      pd: 0.5
+      sbar: {formula: "(max(-ψ, pd)/pd)^(-λ)"}
+      θw: {formula: "θR + (θS - θR) sbar"}
+      krw: {formula: "sbar^((2 + 3 λ)/λ)"}

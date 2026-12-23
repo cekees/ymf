@@ -1,0 +1,29 @@
+# legacy class: proteus.TransportCoefficients.ViscousBurgersEqn with useHJ=True (commit f2cec7b6)
+# C routine: burgersDiagonalVelHJEvaluate (transportCoefficients.c)
+# The legacy non-conservative (Hamilton-Jacobi) form stores the nonlinearity as a Hamiltonian H = u v·∇u (dH/d∇u = u v):
+#   u_t + u v·∇u - ∇·(ν∇u) = 0.
+# ymf's Hamiltonian H(∇u) cannot depend on u itself ("write the term in divergence form"), so this spec states the SAME
+# PDE in the only form ymf classifies: for the constant v of the class u v·∇u = ∇·(v u²/2). The text is therefore equal to
+# viscous_burgers.ymf (the conservative storage, useHJ=False); what differs is only how the legacy class lays the term out.
+# The proteus equivalence test checks the identity H = (df/du)·∇u, dH = df/du between the legacy H layout and this spec's f.
+model:
+  name: "Viscous Burgers, non-conservative (Hamilton-Jacobi) layout, constant velocity direction and viscosity"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "viscous Burgers (quasi-linear advection term u v·∇u written as a divergence)"
+    equations:
+      - "∂u/∂t + ∇·(v u²/2) − ∇·(ν∇u) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      vx: 1.0
+      vy: 0.0
+      vz: 0.0
+      v: {formula: "(vx, vy, vz)"}
+      ν: 0.0

@@ -1,0 +1,28 @@
+# legacy class: proteus.TransportCoefficients.VolumeAveragedVOFCoefficients (commit f2cec7b6)
+# C routine: VolumeAveragedVOFCoefficientsEvaluate (transportCoefficients.c)
+# VOF indicator advection in a porous medium: porosity ϕ(x) multiplies the storage and the flux, m = ϕ u, f = ϕ v u.
+# The legacy kernel also takes (eps, phi) and ignores both (smoothed-Heaviside flux commented out). v and ϕ are read from
+# the flow model's quadrature arrays in the legacy class; here v is constant and ϕ = ϕ0 + ϕ1 x y.
+model:
+  name: "VOF indicator advection in a porous medium"
+  physical_model:
+    provenance: human_specified
+    processes: [advection]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "conservative linear advection by a given velocity, porosity-weighted"
+    equations:
+      - "∂(ϕ u)/∂t + ∇·(ϕ v u) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      vx: 1.0
+      vy: 0.5
+      vz: 0.25
+      v: {formula: "(vx, vy, vz)"}
+      ϕ0: 0.6
+      ϕ1: 0.2
+      ϕ: {formula: "ϕ0 + ϕ1 x y"}

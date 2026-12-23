@@ -1,0 +1,31 @@
+# legacy class: proteus.TransportCoefficients.RedistanceLevelSetWithWeakPenalty (commit f2cec7b6)
+# (its parent RedistanceLevelSet is the same equation with λp = 0)
+# C routine: redistanceLevelSetCoefficientsWithWeakPenaltyEvaluate (transportCoefficients.c)
+# Redistancing to a signed distance, pseudo-time:  d_t + S |∇d| - S + λp δ(d0) (d - d0) = 0,
+#   S(d0) = -1 + 2 Hε(d0) = z + sin(πz)/π with z = clamp(d0/ε, -1, 1)   (smoothed sign),
+#   δ(d0) = (1 + cos(πz))/(2ε)                                         (smoothed Dirac, 0 outside |d0| < ε).
+# d0 is the level set being redistanced (a given field here, a signed distance of a ball), ew the smoothing width ε
+# (epsFact*h in the legacy class), λp its penaltyParameter. The legacy kernel's dH carries the guard 1e-12 in the
+# denominator: S ∇d/(|∇d| + 1e-12).
+model:
+  name: "Level-set redistancing with a weak penalty on the zero level set"
+  physical_model:
+    provenance: human_specified
+    processes: [hamiltonian, reaction]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [d]
+    equation_formulation: "Hamilton-Jacobi redistancing with a quadratic penalty"
+    equations:
+      - "∂d/∂t + S norm(∇d) − S + λp δ (d − d0) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ew: 0.2
+      λp: 1.0
+      d0: {formula: "sqrt((x − 1/2)^2 + (y − 1/2)^2 + (z − 1/2)^2) − 1/4"}
+      zc: {formula: "max(−1, min(1, d0/ew))"}
+      S: {formula: "zc + sin(π zc)/π"}
+      δ: {formula: "(1 + cos(π zc))/(2 ew)"}

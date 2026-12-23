@@ -1,0 +1,29 @@
+# Incompressible Stokes, pressure as an advective flux in the momentum equations (kinematic form).
+# legacy class: proteus.TransportCoefficients.StokesP (nd=3 branch; family_stokes_p_2d is the nd=2 branch)
+# legacy C routine: StokesP_3D_Evaluate (transportCoefficients.c), commit f2cec7b6
+# Components p, u, v, w. Legacy storage: mass f_0 = (u,v,w); momentum m_i = u_i, f_i = (p/rho) e_i, a_ii = nu I, r_i = -g_i.
+# (The legacy `steady` flag is not used by the C routine or by evaluate.)
+model:
+  name: "Incompressible Stokes, pressure flux form (legacy StokesP, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [incompressible_flow, diffusion, gravity]
+    assumptions: [newtonian, constant_density, isothermal, no_inertia]
+  strong_form:
+    provenance: human_specified
+    unknowns: [p, u, v, w]
+    equation_formulation: "incompressible Stokes, kinematic form"
+    equations:
+      - "∇·((u, v, w)) = 0  in Ω"
+      - "∂u/∂t + ∇·((p/ρ, 0, 0)) − ∇·(ν∇u) − gx = 0  in Ω"
+      - "∂v/∂t + ∇·((0, p/ρ, 0)) − ∇·(ν∇v) − gy = 0  in Ω"
+      - "∂w/∂t + ∇·((0, 0, p/ρ)) − ∇·(ν∇w) − gz = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 998.2
+      ν: 1.004e-6
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8

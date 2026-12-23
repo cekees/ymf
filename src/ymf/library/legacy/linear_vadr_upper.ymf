@@ -1,0 +1,54 @@
+# legacy class: proteus.TransportCoefficients.LinearVADR_ConstantCoefficients_upper (commit f2cec7b6)
+# ymf spec of a legacy proteus coefficient class (C50 capture round), read at proteus commit f2cec7b6.
+# C routine: linearADR_ConstantCoefficientsEvaluate (transportCoefficients.c), called per component and combined in Python.
+# Every constant of the legacy constructor is a scalar coefficient (M<i>, B<i><x|y|z>, A<i><r><c>, C<i>); A<i> is a 3x3 tensor with legacy storage A[I*nSpace+J] = a_IJ.
+# Equation i sums the component-j ADR terms over j >= i (m, f, a, r of u_j accumulate into i; nc = 2).
+model:
+  name: "Linear ADR system, constant coefficients, upper-triangular coupling"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion, reaction]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u0, u1]
+    equation_formulation: "linear ADR, equation i sums components j >= i"
+    equations:
+      - "M0 ∂u0/∂t + ∇·(B0 u0) − ∇·(dot(A0, ∇u0)) + C0 u0 + M1 ∂u1/∂t + ∇·(B1 u1) − ∇·(dot(A1, ∇u1)) + C1 u1 = 0  in Ω"
+      - "M1 ∂u1/∂t + ∇·(B1 u1) − ∇·(dot(A1, ∇u1)) + C1 u1 = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      M0: 1.0
+      B0x: 1.0
+      B0y: 0.0
+      B0z: 0.0
+      B0: {formula: "(B0x, B0y, B0z)"}
+      A0xx: 1.0
+      A0xy: 0.0
+      A0xz: 0.0
+      A0yx: 0.0
+      A0yy: 1.0
+      A0yz: 0.0
+      A0zx: 0.0
+      A0zy: 0.0
+      A0zz: 1.0
+      A0: {formula: "outer((1, 0, 0), (A0xx, A0xy, A0xz)) + outer((0, 1, 0), (A0yx, A0yy, A0yz)) + outer((0, 0, 1), (A0zx, A0zy, A0zz))"}
+      C0: 0.5
+      M1: 1.0
+      B1x: 1.0
+      B1y: 0.0
+      B1z: 0.0
+      B1: {formula: "(B1x, B1y, B1z)"}
+      A1xx: 1.0
+      A1xy: 0.0
+      A1xz: 0.0
+      A1yx: 0.0
+      A1yy: 1.0
+      A1yz: 0.0
+      A1zx: 0.0
+      A1zy: 0.0
+      A1zz: 1.0
+      A1: {formula: "outer((1, 0, 0), (A1xx, A1xy, A1xz)) + outer((0, 1, 0), (A1yx, A1yy, A1yz)) + outer((0, 0, 1), (A1zx, A1zy, A1zz))"}
+      C1: 0.5

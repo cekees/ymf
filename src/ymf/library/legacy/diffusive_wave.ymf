@@ -1,0 +1,34 @@
+# legacy classes: proteus.TransportCoefficients.DiffusiveWave_1D and DiffusiveWave_2D (commit f2cec7b6)
+# C routines: diffusiveWave1DEvaluate and diffusiveWave2DEvaluate (transportCoefficients.c)
+# Regularized diffusive-wave (Santillana) equation for the water-surface elevation H over a bed b(x):
+#   H_t - ∇·(κ ∇H) = 0,  κ = max(H - b, 0)^α / (G + ε),  G = |∇H|^(1 - γ).
+# PARTIAL CAPTURE: the legacy kernel's κ depends on the GRADIENT of the unknown through G, and ymf's ADR form takes
+# diffusion coefficients that depend on x and the unknowns, not on their derivatives. The spec therefore carries G as a
+# given coefficient (a lagged / frozen gradient factor); what is captured is the mass term, the depth-power structure,
+# the regularization ε and the dry-bed clip. What is missing is the state dependence of G on ∇H, which is a
+# divergence of a nonlinear function of ∇H (a quasi-linear p-Laplacian type term), not an ADR term.
+# The legacy kernels read the bed elevation from the third coordinate x[...,2] (the legacy 1D initializeElementQuadrature
+# writes it to x[...,1] instead, an apparent inconsistency); here b is a coefficient.
+# Dimension-free formulas: the spec is read at nd = 1 or 2 by the tests (the domain string is the only dimension-specific part).
+model:
+  name: "Regularized diffusive wave equation, gradient factor lagged"
+  physical_model:
+    provenance: human_specified
+    processes: [diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [H]
+    equation_formulation: "diffusion with depth-power coefficient"
+    equations:
+      - "∂H/∂t − ∇·(κ ∇H) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      α: 1.6666666666666667
+      γ: 0.5
+      ε: 1.0e-6
+      G: 1.0
+      b: {formula: "0.2 + 0.3 x"}
+      κ: {formula: "max(H − b, 0)^α/(G + ε)"}

@@ -1,0 +1,39 @@
+# Two-phase Smagorinsky eddy viscosity: the constant follows the level set, Cs = Cs0 (1 - H(phi)) + Cs1 H(phi), H smoothed.
+# legacy classes: proteus.TransportCoefficients.TwophaseReynoldsAveragedNavierStokes_AlgebraicClosure and
+#   VolumeAveragedTwophaseNavierStokes (turbulenceClosureFlag = 1)
+# legacy C routine: calculateEddyViscosity_Smagorinsky2P_3D (transportCoefficients.c), commit f2cec7b6
+# H(phi) is smoothedHeaviside(eps, phi): 0 below -eps, 1 above eps, (1 + phi/eps + sin(pi phi/eps)/pi)/2 between (the
+# formula, clamped to [0, 1], is exactly that). eps = epsFact_smagorinsky h (eps_smagorinsky). phi is the level set, a
+# coefficient of position here (the other model's field in the legacy class).
+model:
+  name: "Two-phase Smagorinsky eddy viscosity (legacy algebraic closure, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [turbulence, two_phase_flow]
+    assumptions: [incompressible, reynolds_averaged, smagorinsky, sharp_interface_regularized]
+  strong_form:
+    provenance: human_specified
+    unknowns: [νT]
+    equation_formulation: "algebraic eddy-viscosity closure, level-set weighted"
+    equations:
+      - "νT − (Cs h)² sqrt(2 (dux² + dvy² + dwz² + ((duy + dvx)² + (duz + dwx)² + (dvz + dwy)²)/2)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      Cs0: 0.1
+      Cs1: 0.1
+      εs: 0.05
+      h: 0.1
+      φ: {formula: "x − 0.5"}
+      Hφ: {formula: "max(0, min(1, (1 + φ/εs + sin(π φ/εs)/π)/2))"}
+      Cs: {formula: "Cs0 (1 − Hφ) + Cs1 Hφ"}
+      dux: 0.0
+      duy: 0.0
+      duz: 0.0
+      dvx: 0.0
+      dvy: 0.0
+      dvz: 0.0
+      dwx: 0.0
+      dwy: 0.0
+      dwz: 0.0

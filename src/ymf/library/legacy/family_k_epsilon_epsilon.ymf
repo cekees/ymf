@@ -1,0 +1,45 @@
+# k-epsilon turbulence transport for a frozen mean flow (velocity U and its gradient dU/dx_j are given).
+# legacy class: proteus.TransportCoefficients.kEpsilon_epsilon (nd=3 branch, sparse-diffusion path)
+# legacy C routine: kEpsilon_epsilon_3D_Evaluate_sd (transportCoefficients.c), commit f2cec7b6
+# The mean velocity and its gradients are the flow model's fields in the legacy class (q_velocity, q_gradu, ...); here
+# they are scalar coefficients (a uniform frozen flow). Eddy viscosity nut = cmu k^2/(eps + delta), delta = 1e-6 (div_eps in C).
+# Not represented: the legacy clamps nut and the dissipation term to zero when negative (needs k,eps >= 0, as physical states are);
+# the constructor argument c_epsilon is passed to the C routine and not used by it; rho and g are not used.
+model:
+  name: "k-epsilon transport, frozen mean flow (legacy kEpsilon_epsilon, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [turbulence, advection, diffusion]
+    assumptions: [incompressible, reynolds_averaged, isotropic_eddy_viscosity]
+  strong_form:
+    provenance: human_specified
+    unknowns: [ε]
+    equation_formulation: "k-epsilon transport equations"
+    equations:
+      - "∂ε/∂t + ∇·(ε (Ux, Uy, Uz)) − ∇·((ν + νt/sige)∇ε) − c1 kf P4 + c2 ε²/(kf + δ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ν: 1.004e-6
+      sigk: 1.0
+      sige: 1.29
+      c1: 0.126
+      c2: 1.92
+      cmu: 0.09
+      δ: 1.0e-6
+      νt: {formula: "cmu kf²/(ε + δ)"}
+      kf: 1.0
+      Ux: 1.0
+      Uy: 1.0
+      Uz: 1.0
+      dux: 0.0
+      duy: 0.0
+      duz: 0.0
+      dvx: 0.0
+      dvy: 0.0
+      dvz: 0.0
+      dwx: 0.0
+      dwy: 0.0
+      dwz: 0.0
+      P4: {formula: "2 (dux² + dvy² + dwz²) + (duy + dvx)² + (duz + dwx)² + (dvz + dwy)²"}

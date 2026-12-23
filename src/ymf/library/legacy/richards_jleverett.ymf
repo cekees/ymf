@@ -1,0 +1,45 @@
+# Captured from the legacy class proteus.TransportCoefficients.ConservativeHeadRichardsJLeverett, commit f2cec7b6.
+# C routine: conservativeHeadRichardsJLeverett (transportCoefficients.c, via conservativeHeadRichardsJLeverettEvaluate).
+#
+# Head-based Richards equation with a Leverett-J type law (entry head ψD, exponents ns and nk, residual saturations Swirr and Snwr)
+# and a regularized conductivity (krreg = 1e-2 added to k_r):
+#   ∂(ρ e^{βψ} φ Sw(ψ))/∂t + ∇·(ρ² k_r(ψ) g) − ∇·(ρ k_r(ψ) ∇ψ) = 0
+#   x = min(max(−ψ/ψD, 0), 1),  Se = 1 − x^ns,  Sw = Se (1 − Swirr − Snwr) + Swirr,  k_r = kr0 Se^nk + krreg
+# The three legacy branches (−ψ ≤ 0: Se = 1; 0 < −ψ < ψD; −ψ ≥ ψD: Se = 0, k_r = krreg) are the clamp x. The derivatives at the
+# clamp ends carry x^(ns−1) and Se^(nk−1), finite and zero there for ns > 1 and nk > 1 (the exponents the legacy code is used with).
+# The legacy class takes the permeability only through kr0 (no Ks): kr0 is the saturated conductivity here.
+# Heterogeneity (per material φ, ψD, ns, nk, Swirr, Snwr, kr0) is the caller's data, scalar here.
+model:
+  name: "Richards equation, head form, Leverett J law with regularized conductivity"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [ψ]
+    equation_formulation: "mass-conservative head-based Richards equation"
+    equations:
+      - "∂(ρ exp(β ψ) φ Sw)/∂t + ∇·(ρ² krw g) − ∇·(ρ krw ∇ψ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 1.0
+      β: 0.0
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8
+      g: {formula: "(gx, gy, gz)"}
+      φ: 0.4
+      ψD: 1.0
+      ns: 2.0
+      nk: 3.0
+      Swirr: 0.1
+      Snwr: 0.05
+      kr0: 1.0
+      krreg: 0.01
+      xc: {formula: "min(max(-ψ/ψD, 0), 1)"}
+      Se: {formula: "1 - xc^ns"}
+      Sw: {formula: "Se (1 - Swirr - Snwr) + Swirr"}
+      krw: {formula: "kr0 Se^nk + krreg"}

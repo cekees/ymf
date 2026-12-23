@@ -1,0 +1,33 @@
+# Captured from the legacy class proteus.TransportCoefficients.GroundwaterTransportCoefficients, commit f2cec7b6.
+# C routine: groundwaterTransportCoefficientsEvaluate (transportCoefficients.c).
+#
+# Advection-dispersion of one solute C in a given Darcy velocity v (the legacy class reads v from model 0 through attachModels:
+# a field of the caller, here a vector formula in x, y, z) in a medium of porosity ω with Scheidegger dispersion:
+#   ∂(ω C)/∂t + ∇·(v C) − ∇·(D ∇C) = 0,  D = (ω d + αT |v|) I + (αL − αT) v⊗v/|v|
+# D is written as the flux D ∇C = (ω d + αT |v|) ∇C + ((αL − αT)/|v|) v (v·∇C). At v = 0 the legacy code takes D = ω d I (the limit of
+# the formula, which the spec leaves as 0/0): the spec is exact for every v ≠ 0. The legacy constructor's nc argument only copies the
+# dictionaries and the class names one component C: one scalar unknown here.
+model:
+  name: "Groundwater solute transport, constant porosity, Scheidegger dispersion"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [C]
+    equation_formulation: "advection-dispersion equation"
+    equations:
+      - "∂(ω C)/∂t + ∇·(v C) − ∇·((ω d + αT norm(v)) ∇C + ((αL − αT)/norm(v)) v (v·∇C)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ω: 0.3
+      αL: 1.0
+      αT: 0.2
+      d: 1.3e-9
+      vx: 1.0
+      vy: 0.5
+      vz: 0.25
+      v: {formula: "(vx, vy, vz)"}

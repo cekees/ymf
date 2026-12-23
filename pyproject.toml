@@ -96,6 +96,10 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# the captured legacy models (src/ymf/library/legacy): specs, not code, but part of what the package ships
+ymf = ["library/legacy/*.ymf"]
+
 [tool.setuptools_scm]
 
 [tool.pytest.ini_options]

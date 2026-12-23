@@ -1,0 +1,39 @@
+# Legacy class VariablySaturatedGroundwaterEnergyTransportCoefficients, read at proteus f2cec7b6 (C50 capture round).
+# Heat transport in a variably saturated porous medium, two space dimensions (the nd=2 branch of the same C routine; the
+# routine is dimension-generic: same formulas without the z terms). See family_variably_saturated_energy. Serves the solve test.
+model:
+  name: "Variably saturated heat transport (legacy VariablySaturatedGroundwaterEnergyTransportCoefficients, 2D)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [T]
+    equation_formulation: "advection-dispersion equation for heat, volumetric heat capacity"
+    equations:
+      - "∂(Cm T)/∂t + ∇·(ρw cw v T) − ∇·(ρw cw (αT norm(v) ∇T + ((αL − αT)/norm(v)) v (v·∇T)) + (λ ax ∂T/∂x, λ ay ∂T/∂y)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      θ: {formula: "0.2 + 0.1 x"}
+      ω: 0.4
+      ρw: 998.2
+      ρn: 1.205
+      cw: 0.04882
+      cn: 0.01446
+      ρs: 2725.0
+      cs: 0.004167
+      λsat: 0.58
+      λdry: 0.3
+      ax: 1.0
+      ay: 1.0
+      αL: 1.0
+      αT: 0.1
+      Cm: {formula: "θ ρw cw + (ω − θ) ρn cn + (1 − ω) ρs cs"}
+      Ke: {formula: "0.7 log(θ/ω) + 1"}
+      λ: {formula: "(λsat − λdry) Ke + λdry"}
+      vx: {formula: "1.0 + 0.2 y"}
+      vy: {formula: "0.5 + 0.1 x"}
+      v: {formula: "(vx, vy)"}
