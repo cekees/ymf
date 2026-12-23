@@ -1,0 +1,35 @@
+# Mesh-motion elasticity: linear isotropic elasticity with Young's modulus E / (element Jacobian determinant).
+# legacy class: proteus.TransportCoefficients.MovingMesh (nd=3 branch; family_moving_mesh_2d is the nd=2 branch)
+# legacy C routine: MovingMesh_3D_Evaluate (transportCoefficients.c), commit f2cec7b6
+# Unknowns are the mesh displacements hx, hy, hz. The legacy class takes det_J from the element geometry
+# (c['abs(det(J))'] or c['sqrt(det(g))']); here it is the coefficient Jdet. Legacy storage: a_ij tensors of the symmetric
+# stress, r_i = -g_i.
+model:
+  name: "Moving-mesh elasticity (legacy MovingMesh, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [diffusion, mesh_motion]
+    assumptions: [linear_elastic, isotropic, small_strain]
+  strong_form:
+    provenance: human_specified
+    unknowns: [hx, hy, hz]
+    equation_formulation: "linear elasticity, displacement form, stiffness scaled by the inverse element volume"
+    equations:
+      - "− ∇·((C1 ∂hx/∂x + C2 ∂hy/∂y + C2 ∂hz/∂z, C3 (∂hx/∂y + ∂hy/∂x), C3 (∂hx/∂z + ∂hz/∂x))) − gx = 0  in Ω"
+      - "− ∇·((C3 (∂hx/∂y + ∂hy/∂x), C2 ∂hx/∂x + C1 ∂hy/∂y + C2 ∂hz/∂z, C3 (∂hy/∂z + ∂hz/∂y))) − gy = 0  in Ω"
+      - "− ∇·((C3 (∂hx/∂z + ∂hz/∂x), C3 (∂hy/∂z + ∂hz/∂y), C2 ∂hx/∂x + C2 ∂hy/∂y + C1 ∂hz/∂z)) − gz = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      E: 1.0
+      ν: 0.3
+      Jdet: 1.0
+      gx: 0.0
+      gy: 0.0
+      gz: 0.0
+      Ee: {formula: "E/Jdet"}
+      Λ: {formula: "ν/(1 − 2ν)"}
+      C1: {formula: "Ee (1 + Λ)/(1 + ν)"}
+      C2: {formula: "Ee Λ/(1 + ν)"}
+      C3: {formula: "Ee/(2 (1 + ν))"}

@@ -1,0 +1,20 @@
+# legacy class: proteus.TransportCoefficients.UnitCubeRotation (commit f2cec7b6)
+# C routine: unitCubeRotationEvaluate (transportCoefficients.c)
+# Conservative linear advection by the rigid rotation about (1/2, 1/2) in the xy plane: v = (2π(y - 1/2), 2π(1/2 - x), 0).
+model:
+  name: "Conservative linear advection, rotating velocity field in 3D"
+  physical_model:
+    provenance: human_specified
+    processes: [advection]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "conservative linear advection"
+    equations:
+      - "∂u/∂t + ∇·(v u) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      v: {formula: "(2π (y − 1/2), 2π (1/2 − x), 0)"}

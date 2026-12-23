@@ -1,0 +1,24 @@
+# Captured from the legacy class proteus.TransportCoefficients.ViscousBurgersEqn (useHJ=False), C routine
+# burgersDiagonalVelEvaluate (transportCoefficients.c), read at proteus f2cec7b6 (C50 capture round, 2026-12-23).
+# m = u, f = v u^2/2, a = nu I.
+model:
+  name: "Viscous Burgers, constant velocity direction and viscosity"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "conservative viscous Burgers"
+    equations:
+      - "∂u/∂t + ∇·(v u²/2) − ∇·(ν∇u) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      vx: 1.0
+      vy: 0.0
+      vz: 0.0
+      v: {formula: "(vx, vy, vz)"}
+      ν: 0.0

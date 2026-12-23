@@ -1,0 +1,25 @@
+# Incompressible Stokes, pressure as an advective flux in the momentum equations, two space dimensions.
+# legacy class: proteus.TransportCoefficients.StokesP (nd=2 branch; family_stokes_p is the nd=3 branch)
+# legacy C routine: StokesP_2D_Evaluate (transportCoefficients.c), commit f2cec7b6
+model:
+  name: "Incompressible Stokes, pressure flux form (legacy StokesP, 2D)"
+  physical_model:
+    provenance: human_specified
+    processes: [incompressible_flow, diffusion, gravity]
+    assumptions: [newtonian, constant_density, isothermal, no_inertia]
+  strong_form:
+    provenance: human_specified
+    unknowns: [p, u, v]
+    equation_formulation: "incompressible Stokes, kinematic form"
+    equations:
+      - "∇·((u, v)) = 0  in Ω"
+      - "∂u/∂t + ∇·((p/ρ, 0)) − ∇·(ν∇u) − gx = 0  in Ω"
+      - "∂v/∂t + ∇·((0, p/ρ)) − ∇·(ν∇v) − gy = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 998.2
+      ν: 1.004e-6
+      gx: 0.0
+      gy: -9.8

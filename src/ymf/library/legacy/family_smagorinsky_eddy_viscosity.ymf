@@ -1,0 +1,34 @@
+# Smagorinsky eddy viscosity as an algebraic closure: nuT = (Cs h)^2 sqrt(2 S:S), S the strain rate of the mean flow.
+# legacy classes: proteus.TransportCoefficients.TwophaseReynoldsAveragedNavierStokes_AlgebraicClosure (preStep) and its
+#   subclass VolumeAveragedTwophaseNavierStokes
+# legacy C routine: calculateEddyViscosity_Smagorinsky_3D (transportCoefficients.c), commit f2cec7b6
+# S:S = u_x^2 + v_y^2 + w_z^2 + (1/2)[(u_y + v_x)^2 + (u_z + w_x)^2 + (v_z + w_y)^2]. The legacy computes it once per step
+# (lagged), element by element with the element diameter h; here the diagnostic is the single equation nuT = ... with the
+# mean-flow gradients du*, dv*, dw* given as coefficients (frozen flow).
+model:
+  name: "Smagorinsky eddy viscosity (legacy algebraic closure, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [turbulence]
+    assumptions: [incompressible, reynolds_averaged, smagorinsky]
+  strong_form:
+    provenance: human_specified
+    unknowns: [νT]
+    equation_formulation: "algebraic eddy-viscosity closure"
+    equations:
+      - "νT − (Cs h)² sqrt(2 (dux² + dvy² + dwz² + ((duy + dvx)² + (duz + dwx)² + (dvz + dwy)²)/2)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      Cs: 0.1
+      h: 0.1
+      dux: 0.0
+      duy: 0.0
+      duz: 0.0
+      dvx: 0.0
+      dvy: 0.0
+      dvz: 0.0
+      dwx: 0.0
+      dwy: 0.0
+      dwz: 0.0

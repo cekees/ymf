@@ -1,0 +1,45 @@
+# Captured from the legacy class proteus.TransportCoefficients.GroundwaterBiodegradation01Coefficients, commit f2cec7b6.
+# C routine: groundwaterBiodegradation01EvaluateFC (transportCoefficients.c).
+#
+# Three-component groundwater system in a given Darcy velocity v (a field of the caller, a vector formula here): contaminant C,
+# electron acceptor E and biomass X (immobile and not dispersed). Dual-Monod oxidation rate ρox, porosity ω, Scheidegger dispersion
+# D_C, D_E (diffusivities d_c, d_e), yield Y, decay k_d:
+#   ∂(ω C)/∂t + ∇·(v C) − ∇·(D_C ∇C) + ω ρox = 0
+#   ∂(ω E)/∂t + ∇·(v E) − ∇·(D_E ∇E) + 3 ω ρox = 0
+#   ∂(ω X)/∂t − Y ω ρox + ω k_d X = 0
+#   ρox = Kmax X C/(C + KC) E/(E + KE) KX/(X + KX),  D = (ω d + αT |v|) I + (αL − αT) v⊗v/|v|
+# Component order C, E, X as in the legacy variableNames. As in groundwater_dispersion, D is exact for v ≠ 0 (legacy: ω d I at v = 0).
+model:
+  name: "Groundwater advection-dispersion with Monod biodegradation (three components)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion, reaction]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [C, E, X]
+    equation_formulation: "advection-dispersion-reaction system"
+    equations:
+      - "∂(ω C)/∂t + ∇·(v C) − ∇·((ω dc + αT norm(v)) ∇C + ((αL − αT)/norm(v)) v (v·∇C)) + ω rox = 0  in Ω"
+      - "∂(ω E)/∂t + ∇·(v E) − ∇·((ω de + αT norm(v)) ∇E + ((αL − αT)/norm(v)) v (v·∇E)) + 3 ω rox = 0  in Ω"
+      - "∂(ω X)/∂t − Yld ω rox + ω kd X = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ω: 0.3
+      αL: 1.0
+      αT: 0.2
+      dc: 1.3e-9
+      de: 1.3e-9
+      Kmax: 100.0
+      KC: 0.1
+      KE: 0.1
+      KX: 0.0035
+      Yld: 0.05
+      kd: 0.0
+      vx: 1.0
+      vy: 0.5
+      vz: 0.25
+      v: {formula: "(vx, vy, vz)"}
+      rox: {formula: "Kmax X (C/(C + KC)) (E/(E + KE)) (KX/(X + KX))"}

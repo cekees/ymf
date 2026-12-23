@@ -1,0 +1,26 @@
+# legacy classes: proteus.TransportCoefficients.CLevelSetCoefficients and proteus.TransportCoefficients.VOFCoefficients
+# (one spec: both write the same terms; commit f2cec7b6)
+# C routines: cLevelSetCoefficientsEvaluate and VOFCoefficientsEvaluate (transportCoefficients.c)
+# Conservative advection of a level set / volume-of-fluid indicator by a given velocity v (the legacy classes read v from
+# the flow model's quadrature arrays; here it is a coefficient, constant).
+# VOFCoefficients also takes (epsFact*h, phi) but its kernel ignores both (the smoothed-Heaviside flux is commented out).
+model:
+  name: "Conservative advection of a level set or VOF indicator"
+  physical_model:
+    provenance: human_specified
+    processes: [advection]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "conservative linear advection by a given velocity"
+    equations:
+      - "∂u/∂t + ∇·(v u) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      vx: 1.0
+      vy: 0.5
+      vz: 0.25
+      v: {formula: "(vx, vy, vz)"}

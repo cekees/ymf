@@ -1,0 +1,51 @@
+# Heat transport in a variably saturated porous medium: water-carried advection, mechanical dispersion, and a
+# saturation-dependent bulk thermal conductivity.
+# legacy class: proteus.SubsurfaceTransportCoefficients.VariablySaturatedGroundwaterEnergyTransportCoefficients (nd=3)
+# legacy C routine: variablySaturatedGroundwaterEnergyTransportCoefficientsEvaluate_hetMat (transportCoefficients.c), commit f2cec7b6
+# Fields of the flow model in the legacy class, coefficients of position here: the water volume fraction theta and the water
+# Darcy velocity v. omega = thetaS (the class's omega_types). Per material (one here): alpha_L, alpha_T, rho_s, c_s, lambda_sat,
+# lambda_dry, lambda_aniso (the diagonal weights ax, ay, az).
+#   Cm = theta rho_w c_w + (omega - theta) rho_n c_n + (1 - omega) rho_s c_s        (volumetric heat capacity)
+#   d(Cm T)/dt + div(rho_w c_w v T) - div(D grad T) = 0
+#   D = rho_w c_w [alphaT |v| I + (alphaL - alphaT) v (x) v / |v|] + lambda diag(ax, ay, az)
+#   lambda = (lambda_sat - lambda_dry) Ke + lambda_dry,  Ke = 0.7 ln(Sw) + 1,  Sw = theta/omega
+# Valid for Sw > 0.05 and v != 0: below Sw = 0.05 the legacy routine leaves Ke unassigned (uninitialized read, undefined), and
+# at v = 0 it leaves the dispersion part of a unassigned. The spec is exact where the legacy is defined.
+model:
+  name: "Variably saturated heat transport (legacy VariablySaturatedGroundwaterEnergyTransportCoefficients, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [T]
+    equation_formulation: "advection-dispersion equation for heat, volumetric heat capacity"
+    equations:
+      - "∂(Cm T)/∂t + ∇·(ρw cw v T) − ∇·(ρw cw (αT norm(v) ∇T + ((αL − αT)/norm(v)) v (v·∇T)) + (λ ax ∂T/∂x, λ ay ∂T/∂y, λ az ∂T/∂z)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      θ: {formula: "0.2 + 0.1 x"}
+      ω: 0.4
+      ρw: 998.2
+      ρn: 1.205
+      cw: 0.04882
+      cn: 0.01446
+      ρs: 2725.0
+      cs: 0.004167
+      λsat: 0.58
+      λdry: 0.3
+      ax: 1.0
+      ay: 1.0
+      az: 1.0
+      αL: 1.0
+      αT: 0.1
+      Cm: {formula: "θ ρw cw + (ω − θ) ρn cn + (1 − ω) ρs cs"}
+      Ke: {formula: "0.7 log(θ/ω) + 1"}
+      λ: {formula: "(λsat − λdry) Ke + λdry"}
+      vx: {formula: "1.0 + 0.2 y"}
+      vy: {formula: "0.5 + 0.1 z"}
+      vz: {formula: "0.25 + 0.1 x"}
+      v: {formula: "(vx, vy, vz)"}

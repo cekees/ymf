@@ -1,0 +1,31 @@
+# legacy class: proteus.TransportCoefficients.LinearElasticity, nd=3 branch (commit f2cec7b6)
+# C routine: LinearElasticity_3D_Evaluate (transportCoefficients.c)
+# Linear isotropic elasticity (Hooke), static, displacement unknowns hx, hy, hz: -div(σ(h)) = g, σ = λ tr(ε) I + 2 μ ε,
+# λ = E ν/((1 + ν)(1 - 2ν)), μ = E/(2(1 + ν)) (the kernel's diffusion tensors a^{ij}_{IJ} = λ δ_iI δ_jJ + μ δ_ij δ_IJ + μ δ_iJ δ_jI,
+# reaction r_i = -g_i). The legacy constructor's defaults (E = 1, ν = 0.75) are outside the physical range ν < 1/2.
+# One spec per spatial dimension (the number of unknowns differs); the 1D kernel has no body force.
+model:
+  name: "Linear isotropic elasticity, 3D"
+  physical_model:
+    provenance: human_specified
+    processes: [diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [hx, hy, hz]
+    equation_formulation: "static linear elasticity in displacements"
+    equations:
+      - "−∇·(λ (∂hx/∂x + ∂hy/∂y + ∂hz/∂z) + μ (∂hx/∂x + ∂hx/∂x), μ (∂hx/∂y + ∂hy/∂x), μ (∂hx/∂z + ∂hz/∂x)) − gx = 0  in Ω"
+      - "−∇·(μ (∂hy/∂x + ∂hx/∂y), λ (∂hx/∂x + ∂hy/∂y + ∂hz/∂z) + μ (∂hy/∂y + ∂hy/∂y), μ (∂hy/∂z + ∂hz/∂y)) − gy = 0  in Ω"
+      - "−∇·(μ (∂hz/∂x + ∂hx/∂z), μ (∂hz/∂y + ∂hy/∂z), λ (∂hx/∂x + ∂hy/∂y + ∂hz/∂z) + μ (∂hz/∂z + ∂hz/∂z)) − gz = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      E: 1.0
+      ν: 0.3
+      λ: {formula: "E ν/((1 + ν)(1 − 2ν))"}
+      μ: {formula: "E/(2(1 + ν))"}
+      gx: 0.0
+      gy: 9.8
+      gz: 1.5

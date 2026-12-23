@@ -1,0 +1,32 @@
+# Mesh-motion elasticity, two space dimensions.
+# legacy class: proteus.TransportCoefficients.MovingMesh (nd=2 branch; family_moving_mesh is the nd=3 branch)
+# legacy C routine: MovingMesh_2D_Evaluate (transportCoefficients.c), commit f2cec7b6
+# The 2D routine is the plane-strain restriction of the 3D one (read from the C routine; not run against it, the
+# equivalence harness is three-dimensional): same constants, no z terms.
+model:
+  name: "Moving-mesh elasticity (legacy MovingMesh, 2D)"
+  physical_model:
+    provenance: human_specified
+    processes: [diffusion, mesh_motion]
+    assumptions: [linear_elastic, isotropic, small_strain]
+  strong_form:
+    provenance: human_specified
+    unknowns: [hx, hy]
+    equation_formulation: "linear elasticity, displacement form, stiffness scaled by the inverse element volume"
+    equations:
+      - "− ∇·((C1 ∂hx/∂x + C2 ∂hy/∂y, C3 (∂hx/∂y + ∂hy/∂x))) − gx = 0  in Ω"
+      - "− ∇·((C3 (∂hx/∂y + ∂hy/∂x), C2 ∂hx/∂x + C1 ∂hy/∂y)) − gy = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      E: 1.0
+      ν: 0.3
+      Jdet: 1.0
+      gx: 0.0
+      gy: 0.0
+      Ee: {formula: "E/Jdet"}
+      Λ: {formula: "ν/(1 − 2ν)"}
+      C1: {formula: "Ee (1 + Λ)/(1 + ν)"}
+      C2: {formula: "Ee Λ/(1 + ν)"}
+      C3: {formula: "Ee/(2 (1 + ν))"}

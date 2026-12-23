@@ -1,0 +1,36 @@
+# Eddy-viscosity (Reynolds) stress added to the momentum equations of a RANS flow: the increment, not the whole flow.
+# legacy classes: proteus.TransportCoefficients.ReynoldsAveragedNavierStokes_kEpsilon (k-epsilon closure),
+#   TwophaseReynoldsAveragedNavierStokes_AlgebraicClosure and VolumeAveragedTwophaseNavierStokes (Smagorinsky closure)
+# legacy C routines: ReynoldsAveragedNavierStokes_kEpsilon_3D_Update_sd and eddyViscosity_3D_Update_sd
+#   (transportCoefficients.c), commit f2cec7b6. Both ADD to the diffusion tensors and sources the two-phase Navier-Stokes
+#   routine wrote; this spec is that added part alone, for the velocity components u, v, w (legacy indices 1, 2, 3).
+# Reynolds stress / rho = nuT (grad v + grad v^T) - (2/3) k I; the legacy keeps the nuT part in the diffusion tensors
+# a_ij and the -(2/3) k I part, as +(2/3) grad k, in the momentum sources (k-epsilon routine only: the algebraic-closure
+# routine has no k, set gkx = gky = gkz = 0). nuT = c_mu k^2/(eps + delta) with k, eps >= 0 (the routine clamps them to
+# be non-negative), delta = 1e-6; with an algebraic closure nuT is given (override the formula).
+model:
+  name: "Eddy-viscosity stress increment (legacy RANS k-epsilon and algebraic closures, 3D)"
+  physical_model:
+    provenance: human_specified
+    processes: [turbulence, diffusion]
+    assumptions: [incompressible, reynolds_averaged, isotropic_eddy_viscosity]
+  strong_form:
+    provenance: human_specified
+    unknowns: [u, v, w]
+    equation_formulation: "Reynolds stress closed by an eddy viscosity, increment to the momentum equations"
+    equations:
+      - "− ∇·((2 νT ∂u/∂x, νT (∂u/∂y + ∂v/∂x), νT (∂u/∂z + ∂w/∂x))) + 2 gkx/3 = 0  in Ω"
+      - "− ∇·((νT (∂u/∂y + ∂v/∂x), 2 νT ∂v/∂y, νT (∂v/∂z + ∂w/∂y))) + 2 gky/3 = 0  in Ω"
+      - "− ∇·((νT (∂u/∂z + ∂w/∂x), νT (∂v/∂z + ∂w/∂y), 2 νT ∂w/∂z)) + 2 gkz/3 = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      cmu: 0.09
+      δ: 1.0e-6
+      kf: 1.0
+      εf: 1.0
+      νT: {formula: "cmu kf²/(εf + δ)"}
+      gkx: 0.0
+      gky: 0.0
+      gkz: 0.0

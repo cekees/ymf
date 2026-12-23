@@ -1,0 +1,34 @@
+# Advection-dispersion of a solute carried by one phase of a variably saturated medium, Scheidegger dispersion.
+# legacy class: proteus.SubsurfaceTransportCoefficients.MultiphaseGroundwaterTransportCoefficients
+# legacy C routine: variablySaturatedGroundwaterTransportCoefficientsEvaluate_hetMat (transportCoefficients.c), commit f2cec7b6
+# The phase volume fraction theta (vol_frac) and the phase Darcy velocity v are another model's fields in the legacy class
+# (flowModel.q[('vol_frac',ci)], [('velocity',ci)]); here they are coefficients of position. The longitudinal and transverse
+# dispersivities are per material type in the legacy class (alpha_L_types[matID]); here scalars (one material).
+#   d(theta C)/dt + div(v C) - div(D grad C) = 0,  D = (theta d + alphaT |v|) I + (alphaL - alphaT) v (x) v / |v|
+# written as the flux D grad C = (theta d + alphaT |v|) grad C + ((alphaL - alphaT)/|v|) v (v . grad C). At v = 0 the legacy
+# takes D = theta d I (the limit the spec leaves as 0/0): exact for every v != 0. One component (nc = 1) as the class is used;
+# the legacy nc > 1 makes independent copies. The coefficients (vx, vy, vz) are formulas of position so the solve can override v.
+model:
+  name: "Multiphase groundwater solute transport (legacy MultiphaseGroundwaterTransportCoefficients)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [C]
+    equation_formulation: "advection-dispersion equation, phase volume fraction"
+    equations:
+      - "∂(θ C)/∂t + ∇·(v C) − ∇·((θ d + αT norm(v)) ∇C + ((αL − αT)/norm(v)) v (v·∇C)) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      θ: {formula: "0.3 + 0.1 x"}
+      αL: 1.0
+      αT: 0.1
+      d: 1.3e-9
+      vx: {formula: "1.0 + 0.2 y"}
+      vy: {formula: "0.5 + 0.1 z"}
+      vz: {formula: "0.25 + 0.1 x"}
+      v: {formula: "(vx, vy, vz)"}

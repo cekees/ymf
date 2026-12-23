@@ -1,0 +1,49 @@
+# Captured from the legacy class proteus.SubsurfaceTransportCoefficients.ConservativeHeadRichardsMualemVanGenuchten and its
+# siblings in proteus.TransportCoefficients (the *L2proj*, *Het*, *BlockHet*, *BlockHetV2* and *withUpwind* Richards classes
+# with Mualem-van Genuchten constitutive laws), commit f2cec7b6.
+# C routines: conservativeHeadRichardsMualemVanGenuchten_sd_het (Subsurface), conservativeHeadRichardsMualemVanGenuchtenHetEvaluateV2,
+# conservativeHeadRichardsMualemVanGenuchtenHetEvaluate, conservativeHeadRichardsL2projMualemVanGenuchten{Hom,Het}Evaluate,
+# conservativeHeadRichardsMualemVanGenuchtenHetEvaluateV2withUpwind[AndHarm[_sd]] (upwindFlag = 0 path) in transportCoefficients.c.
+#
+# Mass-conservative head-based Richards equation, unknown the pressure head ψ (gravity vector g, so ψ < 0 is unsaturated):
+#   ∂(ρ e^{βψ} θ(ψ))/∂t + ∇·(ρ² k_r(ψ) Ks g) − ∇·(ρ k_r(ψ) Ks ∇ψ) = 0
+# with the Mualem-van Genuchten laws, m = 1 − 1/n and pc = α max(−ψ, 0):
+#   s = (1 + pc^n)^(−m),  θ = θR + (θS − θR) s,  k_r = sqrt(s) (1 − pc^(n−1) s)²
+# The legacy code switches to the saturated branch (θ = θS, k_r = 1, no derivative) when ψ ≥ 0; max(−ψ, 0) states that
+# branch (pc = 0 gives s = 1, k_r = 1) without a Piecewise. Its derivative at ψ > 0 has a 0^(n−2) factor, finite only for
+# n > 2 (the legacy code returns 0 for any n there): the spec is exact at ψ ≥ 0 only for n > 2, and for ψ < 0 for any n > 1.
+# Heterogeneity (per material or per point Ks, α, n, θR, θS) is the caller's data: every parameter is a scalar here.
+# Not captured: the per-material block arrays, the dV-weighted element projection of the L2proj classes, the upwind and
+# harmonic averaging of the withUpwind class (upwindFlag >= 1), the pc_eps floor and the exp cap of the Subsurface routine.
+model:
+  name: "Richards equation, head form, Mualem-van Genuchten, slightly compressible"
+  physical_model:
+    provenance: human_specified
+    processes: [advection, diffusion]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [ψ]
+    equation_formulation: "mass-conservative head-based Richards equation"
+    equations:
+      - "∂(ρ exp(β ψ) θw)/∂t + ∇·(ρ² krw Ks g) − ∇·(ρ krw Ks ∇ψ) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 1.0
+      β: 0.0
+      gx: 0.0
+      gy: 0.0
+      gz: -9.8
+      g: {formula: "(gx, gy, gz)"}
+      Ks: 1.0
+      θR: 0.1
+      θS: 0.4
+      α: 1.0
+      n: 2.5
+      m: {formula: "1 - 1/n"}
+      pc: {formula: "α max(-ψ, 0)"}
+      sbar: {formula: "(1 + pc^n)^(-m)"}
+      θw: {formula: "θR + (θS - θR) sbar"}
+      krw: {formula: "sqrt(sbar) (1 - pc^(n - 1) sbar)^2"}

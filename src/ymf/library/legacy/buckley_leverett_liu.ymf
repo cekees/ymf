@@ -1,0 +1,24 @@
+# legacy class: proteus.TransportCoefficients.BuckleyLeverettLiuExample (commit f2cec7b6)
+# C routine: evaluateBuckleyLeverettLiuExample (transportCoefficients.c)
+# Five-spot Buckley-Leverett example of Liu (SIAM J. Numer. Anal. 1993): S_t + ∇·(w F(S)) = 0 with
+#   F(S) = S²/(0.2 - 0.4 S + 1.2 S²),  w = 0.01 (x, y)/(x² + y² + δ) (the gradient of 0.01 log sqrt(x² + y² + δ), δ = 1e-3),
+# no z velocity. The constructor's nu is accepted but the kernel zeroes the diffusion tensor: the class is purely advective.
+model:
+  name: "Buckley-Leverett five-spot example (Liu 1993)"
+  physical_model:
+    provenance: human_specified
+    processes: [advection]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [S]
+    equation_formulation: "conservative nonlinear advection by a potential velocity"
+    equations:
+      - "∂S/∂t + ∇·(w F) = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      δ: 1.0e-3
+      w: {formula: "(0.01 x/(x² + y² + δ), 0.01 y/(x² + y² + δ), 0)"}
+      F: {formula: "S²/(0.2 − 0.4 S + 1.2 S²)"}

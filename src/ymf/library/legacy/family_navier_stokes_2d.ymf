@@ -1,0 +1,26 @@
+# Incompressible Navier-Stokes, conservative momentum, kinematic form, two space dimensions.
+# legacy class: proteus.TransportCoefficients.NavierStokes (nd=2 branch; family_navier_stokes is the nd=3 branch)
+# legacy C routine: NavierStokes_2D_Evaluate (transportCoefficients.c), commit f2cec7b6
+# Components p, u, v (see family_navier_stokes). Used by the solve test, whose mesh is the unit square.
+model:
+  name: "Incompressible Navier-Stokes (legacy NavierStokes, 2D)"
+  physical_model:
+    provenance: human_specified
+    processes: [incompressible_flow, advection, diffusion, gravity]
+    assumptions: [newtonian, constant_density, isothermal]
+  strong_form:
+    provenance: human_specified
+    unknowns: [p, u, v]
+    equation_formulation: "incompressible Navier-Stokes, kinematic form"
+    equations:
+      - "∇·((u, v)) = 0  in Ω"
+      - "∂u/∂t + ∇·(u (u, v)) − ∇·(ν∇u) + ∂p/∂x/ρ − gx = 0  in Ω"
+      - "∂v/∂t + ∇·(v (u, v)) − ∇·(ν∇v) + ∂p/∂y/ρ − gy = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      ρ: 998.2
+      ν: 1.004e-6
+      gx: 0.0
+      gy: -9.8

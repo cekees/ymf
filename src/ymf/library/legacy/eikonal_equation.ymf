@@ -1,0 +1,21 @@
+# legacy class: proteus.TransportCoefficients.EikonalEquationCoefficients (commit f2cec7b6)
+# C routine: eikonalEquationEvaluate (transportCoefficients.c)
+# Pseudo-time eikonal equation u_t + |∇u| - rhs = 0 (steady state |∇u| = rhs). The kernel's dH is ∇u/(|∇u| + 1e-12): the
+# 1e-12 is a guard against a zero gradient that the exact derivative ∇u/|∇u| does not carry (relative difference 1e-12/|∇u|).
+model:
+  name: "Eikonal equation, pseudo-time form"
+  physical_model:
+    provenance: human_specified
+    processes: [hamiltonian]
+    assumptions: []
+  strong_form:
+    provenance: human_specified
+    unknowns: [u]
+    equation_formulation: "Hamilton-Jacobi, Hamiltonian |∇u|"
+    equations:
+      - "∂u/∂t + norm(∇u) − rhs = 0  in Ω"
+    domain: "Ω = [0, 1] × [0, 1] × [0, 1]"
+    boundary_regions:
+      - {name: all_boundaries, where: "∂Ω"}
+    coefficients:
+      rhs: 1.0
